@@ -2,6 +2,7 @@
 export async function enterRoom(create, host, code, ref, notify, timeout = host ? 9000 : 14000) {
   for (let attempt = 0; attempt < 2; attempt++) {
     const room = create()
+    room.freshIce = attempt > 0
     ref.current = room
     let timer, detail
     const report = room.callbacks.onError
@@ -9,7 +10,7 @@ export async function enterRoom(create, host, code, ref, notify, timeout = host 
     try {
       const deadline = new Promise((_, reject) => {
         timer = setTimeout(() => reject(new Error(room.myId
-          ? 'Ведущий не ответил. Проверьте код и повторите вход.'
+          ? 'Нет прямого соединения с ведущим. Проверьте, открыт ли зал, или попробуйте другую сеть.'
           : 'Сервер подключения не ответил. Проверьте сеть и повторите попытку.')), timeout)
       })
       const id = await Promise.race([host ? room.initHost(code) : room.joinRoom(code), deadline])
