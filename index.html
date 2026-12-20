@@ -59,7 +59,14 @@ input[type="checkbox"],input[type="radio"]{accent-color:#87b7ff}
 header{border-bottom-color:#ffffff19!important}
 .studio-hud{background:linear-gradient(180deg,#ffffff0a,transparent 65%),#15171cde;border-radius:20px;box-shadow:inset 0 1px 0 #ffffff12,inset 0 -1px 0 #ffffff06,0 8px 28px #0006}
 @supports not (backdrop-filter:blur(1px)){.studio-panel,.studio-hud{background:#191b21}}
-.cinema-range{height:5px;background:#ffffff30}
+.cinema-range{height:5px;background:#ffffff38;border-radius:999px;transition:height .18s ease,background-color .18s ease}
+.cinema-range:focus-visible{outline:2px solid #a6c9ff;outline-offset:5px}
+.cinema-range::-webkit-slider-thumb{box-shadow:inset 0 1px 0 #fff,0 2px 8px #0007}
+.cinema-range::-moz-range-thumb{box-shadow:0 2px 8px #0007}
+@media(hover:hover){.cinema-range:hover{height:5px;background:#ffffff60}}
+video{background-color:#000}
+.studio-hud button{transition:transform .24s cubic-bezier(.2,.85,.25,1.2),background-color .18s,opacity .18s}
+@media(pointer:coarse){.cinema-range::-webkit-slider-thumb{width:18px;height:18px}.cinema-range::-moz-range-thumb{width:18px;height:18px}}
 .cinema-range::-webkit-slider-thumb{width:15px;height:15px}
 .cinema-range::-moz-range-thumb{width:15px;height:15px;border:0;border-radius:50%;background:#fff}
 @media(max-width:639px){.studio-panel,.studio-hud{border-radius:20px}input:not([type="range"]):not([type="checkbox"]):not([type="radio"]):not([type="file"]),textarea{font-size:16px}}
