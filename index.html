@@ -46,7 +46,16 @@ button svg{flex-shrink:0}
 button.font-semibold{font-weight:600}
 .studio-input,input:not([type="range"]):not([type="checkbox"]):not([type="radio"]):not([type="file"]),textarea{letter-spacing:-.02em;border-radius:14px;border:1px solid #ffffff16;border-top-color:#ffffff26;background-color:#ffffff08;box-shadow:inset 0 1px 2px #0002}
 .studio-input:focus,input:focus-visible,textarea:focus-visible{border-color:#86b6ff88;box-shadow:0 0 0 3px #68a4ff20}
-.studio-input::placeholder{color:#92939d}
+.studio-input::placeholder{color:#92939d;opacity:1}
+.studio-input,textarea,select{transition:background-color .2s,border-color .2s,box-shadow .2s}
+.studio-input:focus,textarea:focus{background-color:#ffffff0d}
+select{color:inherit;background-color:#22242b;border:1px solid #ffffff20;border-radius:12px;padding:.5em .7em;font:inherit}
+select option{background:#22242b;color:#fafafa}
+button[aria-pressed="true"],button[aria-selected="true"]{border-color:#ffffff35;box-shadow:inset 0 1px 0 #ffffff20,inset 0 -1px 0 #ffffff0a}
+input[type="checkbox"],input[type="radio"]{accent-color:#87b7ff}
+[role="menu"]{border:1px solid #ffffff20;border-top-color:#ffffff30;border-radius:16px;box-shadow:0 12px 32px #0006}
+[role="menuitem"]{border-radius:9px}
+@media(hover:hover){.studio-input:hover:not(:focus){border-color:#ffffff30}}
 header{border-bottom-color:#ffffff19!important}
 .studio-hud{background:linear-gradient(180deg,#ffffff0a,transparent 65%),#15171cde;border-radius:20px;box-shadow:inset 0 1px 0 #ffffff12,inset 0 -1px 0 #ffffff06,0 8px 28px #0006}
 @supports not (backdrop-filter:blur(1px)){.studio-panel,.studio-hud{background:#191b21}}
