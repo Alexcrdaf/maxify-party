@@ -91,6 +91,15 @@ header{background-color:#101116e8;backdrop-filter:blur(18px);-webkit-backdrop-fi
 @media(max-width:639px){aside.studio-panel{min-width:0}.studio-panel>.grid.grid-cols-2>button{padding-inline:8px}.studio-hud.w-72,.studio-hud.w-80{max-width:calc(100% - 24px)}}
 @media(prefers-reduced-motion:reduce){.speaking-halo{animation:none}}
 @media(pointer:coarse){.cinema-range::-webkit-slider-thumb{width:18px;height:18px}.cinema-range::-moz-range-thumb{width:18px;height:18px}}
+
+/* Compact system typography with Cyrillic support */
+body,button,input,textarea,select,.font-display{font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI Variable","Segoe UI",Arial,sans-serif}
+body{letter-spacing:-.035em;font-weight:450}
+.font-display,h1,h2,h3{letter-spacing:-.055em;font-weight:650}
+button{letter-spacing:-.035em;font-weight:550}
+.studio-input,input:not([type="range"]),textarea,select{letter-spacing:-.03em}
+.text-xs,.text-sm{letter-spacing:-.025em}
+.font-mono,.tabular-nums{font-variant-numeric:tabular-nums;letter-spacing:0}
 </style>
   </head>
   <body class="bg-[#09090B] text-[#FAFAFA] antialiased selection:bg-white/20 selection:text-white">
