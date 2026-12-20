@@ -33,7 +33,7 @@ body{font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI",sans-
 .font-display,h1,h2,h3{letter-spacing:-.038em;font-weight:650;text-wrap:balance}
 .tracking-widest,.tracking-wider{letter-spacing:.065em}
 .studio-backdrop{background:radial-gradient(ellipse at 50% -10%,#343946 0%,transparent 55%),radial-gradient(ellipse at 90% 90%,#191e2a 0%,transparent 45%),#0b0c10}
-.studio-panel,.studio-hud{border:1px solid #ffffff17;border-top-color:#ffffff30;border-bottom-color:#ffffff20;background:linear-gradient(155deg,#ffffff08,transparent 55%),#191b21d9;box-shadow:inset 0 1px 0 #ffffff0a,inset 0 -1px 0 #ffffff06,0 16px 48px #0005;border-radius:24px;backdrop-filter:blur(24px) saturate(145%);-webkit-backdrop-filter:blur(24px) saturate(145%)}
+.studio-panel,.studio-hud{border:1px solid #ffffff17;border-top-color:#ffffff29;border-bottom-color:#ffffff16;background:linear-gradient(180deg,#ffffff07,transparent 40%,#0000000d),#191b21e8;box-shadow:inset 0 1px 0 #ffffff08,inset 0 -1px 0 #ffffff05,0 12px 36px #0005;border-radius:24px;backdrop-filter:blur(24px) saturate(145%);-webkit-backdrop-filter:blur(24px) saturate(145%)}
 button{letter-spacing:-.025em;font-weight:550;cursor:pointer;transition:transform .28s cubic-bezier(.2,.85,.25,1.35),background-color .2s,box-shadow .2s,border-color .2s,opacity .2s}
 button:not(:disabled):not([class*="rounded-full"]){border-radius:14px}
 button[class*="bg-"]:not([class*="bg-transparent"]){box-shadow:inset 0 1px 0 #ffffff25,inset 0 -1px 0 #ffffff12,0 3px 9px #0002}
@@ -48,6 +48,8 @@ button.font-semibold{font-weight:600}
 .studio-input:focus,input:focus-visible,textarea:focus-visible{border-color:#86b6ff88;box-shadow:0 0 0 3px #68a4ff20}
 .studio-input::placeholder{color:#92939d}
 header{border-bottom-color:#ffffff19!important}
+.studio-hud{background:linear-gradient(180deg,#ffffff0a,transparent 65%),#15171cde;border-radius:20px;box-shadow:inset 0 1px 0 #ffffff12,inset 0 -1px 0 #ffffff06,0 8px 28px #0006}
+@supports not (backdrop-filter:blur(1px)){.studio-panel,.studio-hud{background:#191b21}}
 .cinema-range{height:5px;background:#ffffff30}
 .cinema-range::-webkit-slider-thumb{width:15px;height:15px}
 .cinema-range::-moz-range-thumb{width:15px;height:15px;border:0;border-radius:50%;background:#fff}
