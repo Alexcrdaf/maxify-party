@@ -1,21 +1,9 @@
 import { useState, useRef, useCallback, useEffect } from 'react';
 import { MessageSquare, Users } from 'lucide-react';
-import {
-  Navbar,
-  LandingPage,
-  VideoPlayer,
-  ParticipantList,
-  ChatPanel,
-  RoomControls,
-} from './components';
-import {
-  RoomManager,
-  ScreenCaptureService,
-  VoiceChatService,
-} from './services';
+import { Navbar, LandingPage, VideoPlayer, ParticipantList, ChatPanel, RoomControls } from './components';
+import { RoomManager, ScreenCaptureService, VoiceChatService } from './services';
 import { openSession } from './services/roomEntry';
 import { extractRoomCode, generateRoomCode, isValidRoomCode } from './config';
-import { analyzeMediaUrl } from './utils/mediaDetector';
 import type { Participant, PlaybackState, ChatMessage } from './types';
 
 function getInitialRoomCode(): string {
@@ -32,6 +20,16 @@ function getInitialRoomCode(): string {
   }
 }
 
+const EMPTY_PLAYBACK: PlaybackState = {
+  sourceUrl: '',
+  sourceType: 'direct_video',
+  isPlaying: false,
+  currentTime: 0,
+  playbackRate: 1,
+  lastUpdated: 0,
+  sentBy: '',
+};
+
 let sysMsgCounter = 0;
 function nextSysId(prefix = 'sys'): string {
   sysMsgCounter += 1;
@@ -46,6 +44,8 @@ export function App() {
   const [entryError, setEntryError] = useState('');
   const [roomCode, setRoomCode] = useState(getInitialRoomCode);
   const [isHost, setIsHost] = useState(false);
+  const [hasChannel, setHasChannel] = useState(false);
+  const [latency, setLatency] = useState<number | null>(null);
   const [myId, setMyId] = useState('');
   const [participants, setParticipants] = useState<Participant[]>([]);
   const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
@@ -62,18 +62,9 @@ export function App() {
   const [unreadCount, setUnreadCount] = useState(0);
   const [isCinemaMode, setIsCinemaMode] = useState(false);
 
-  const [externalNotice, setExternalNotice] = useState<{ title: string; description: string } | null>(null);
   const [toastMessage, setToastMessage] = useState<{ text: string; tone: 'info' | 'error' } | null>(null);
 
-  const [playbackState, setPlaybackState] = useState<PlaybackState>({
-    sourceUrl: '',
-    sourceType: 'direct_video',
-    isPlaying: false,
-    currentTime: 0,
-    playbackRate: 1,
-    lastUpdated: 0,
-    sentBy: '',
-  });
+  const [playbackState, setPlaybackState] = useState<PlaybackState>(EMPTY_PLAYBACK);
 
   const [screenService] = useState(() => new ScreenCaptureService());
   const [voiceService] = useState(() => new VoiceChatService());
@@ -99,12 +90,11 @@ export function App() {
     if (!inRoom) return;
 
     const handleKeyDown = (e: KeyboardEvent) => {
+      if (document.querySelector('dialog[open]') || e.ctrlKey || e.altKey || e.metaKey) return;
       const target = e.target as HTMLElement | null;
       if (
         target &&
-        (target.tagName === 'INPUT' ||
-          target.tagName === 'TEXTAREA' ||
-          target.isContentEditable)
+        (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)
       ) {
         return;
       }
@@ -134,7 +124,9 @@ export function App() {
       const list: Array<{ code: string; isHost: boolean; lastJoined: number }> = stored
         ? JSON.parse(stored)
         : [];
-      const filtered = (Array.isArray(list) ? list : []).filter(item => item && typeof item.code === 'string' && item.code !== code);
+      const filtered = (Array.isArray(list) ? list : []).filter(
+        (item) => item && typeof item.code === 'string' && item.code !== code
+      );
       filtered.unshift({ code, isHost: isHostRole, lastJoined: Date.now() });
       localStorage.setItem('maxify_saved_rooms', JSON.stringify(filtered.slice(0, 8)));
     } catch {}
@@ -166,15 +158,22 @@ export function App() {
     }
   };
 
-  useEffect(() => () => {
-    entry.current?.abort();
-    roomManagerRef.current?.destroy();
-    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
-  }, []);
+  useEffect(
+    () => () => {
+      entry.current?.abort();
+      roomManagerRef.current?.destroy();
+      screenService.stopCapture();
+      voiceService.stop();
+      remoteAudioElementsRef.current.forEach((audio) => audio.remove());
+      if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    },
+    [screenService, voiceService]
+  );
 
   const handleLeaveRoom = useCallback(() => {
     entry.current?.abort();
     setRoomCode('');
+    setEntryMessage('');
     setEntryError('');
     roomManagerRef.current?.destroy();
     roomManagerRef.current = null;
@@ -196,7 +195,14 @@ export function App() {
     setParticipants([]);
     setChatMessages([]);
     setUnreadCount(0);
-    setExternalNotice(null);
+    setLatency(null);
+    setSidebarTab('chat');
+    setIsChatVisible(true);
+    setMyId('');
+    setHasChannel(false);
+    setIsHost(false);
+    playbackStateRef.current = EMPTY_PLAYBACK;
+    setPlaybackState(EMPTY_PLAYBACK);
     setConnectionStatus('disconnected');
     window.history.replaceState({}, document.title, window.location.pathname);
   }, [screenService, voiceService]);
@@ -224,25 +230,20 @@ export function App() {
         ]);
       }
     },
-    onParticipantLeft: (pId: string) => {
+    onParticipantLeft: (pId: string, name?: string) => {
       detachRemoteVoiceAudio(pId);
-      setParticipants((prev) => {
-        const leaving = prev.find((x) => x.id === pId);
-        if (leaving && announceJoinLeave) {
-          setChatMessages((msgs) => [
-            ...msgs,
-            {
-              id: nextSysId('leave'),
-              senderId: 'system',
-              senderName: 'Система',
-              text: `${leaving.name} покинул зал`,
-              timestamp: Date.now(),
-              isSystem: true,
-            },
-          ]);
-        }
-        return prev.filter((x) => x.id !== pId);
-      });
+      setParticipants((prev) => prev.filter((p) => p.id !== pId));
+      if (name && announceJoinLeave) {
+        const message = {
+          id: nextSysId('leave'),
+          senderId: 'system',
+          senderName: 'Система',
+          text: name + ' покинул зал',
+          timestamp: Date.now(),
+          isSystem: true,
+        };
+        setChatMessages((prev) => [...prev, message]);
+      }
     },
     onParticipantUpdated: (p: Participant) => {
       setParticipants((prev) => prev.map((x) => (x.id === p.id ? p : x)));
@@ -254,10 +255,7 @@ export function App() {
     onChatMessage: (msg: ChatMessage) => {
       setChatMessages((prev) => [...prev, msg]);
       const mgr = managerRefGetter();
-      if (
-        msg.senderId !== mgr?.myId &&
-        (!isChatVisibleRef.current || sidebarTabRef.current !== 'chat')
-      ) {
+      if (msg.senderId !== mgr?.myId && (!isChatVisibleRef.current || sidebarTabRef.current !== 'chat')) {
         setUnreadCount((c) => c + 1);
       }
     },
@@ -278,11 +276,11 @@ export function App() {
     onError: (err: string) => {
       showToast(err, 'error');
     },
-    onConnectionStatusChange: (
-      status: 'connecting' | 'connected' | 'disconnected' | 'reconnecting'
-    ) => {
+    onConnectionStatusChange: (status: 'connecting' | 'connected' | 'disconnected' | 'reconnecting') => {
       setConnectionStatus(status);
     },
+    onLatencyChange: setLatency,
+    onChannelAvailability: setHasChannel,
     onActiveStreamerChanged: (streamerId: string | null, streamerName?: string) => {
       setActiveStreamerId(streamerId);
       setActiveStreamerName(streamerName || null);
@@ -319,29 +317,43 @@ export function App() {
     const controller = new AbortController();
     entry.current = controller;
     setIsJoining(true);
+    setParticipants([]);
+    setChatMessages([]);
+    setLatency(null);
     setEntryError('');
     setEntryMessage(host ? 'Связываемся с сервером…' : 'Ищем ведущего…');
     const profile: Participant = {
-      id: host ? `syncwave-room-${code}` : '', name, avatarSeed: name,
-      role: host ? 'host' : 'viewer', isAudioMuted: true, isSpeaking: false, connectedAt: Date.now(),
+      id: host ? `syncwave-room-${code}` : '',
+      name,
+      avatarSeed: name,
+      role: host ? 'host' : 'viewer',
+      isAudioMuted: true,
+      isSpeaking: false,
+      connectedAt: Date.now(),
     };
     try {
       const id = await openSession({
-        signal: controller.signal, timeout: host ? 9000 : 14000,
+        signal: controller.signal,
+        timeout: host ? 9000 : 14000,
         onRetry: () => setEntryMessage('Повторная попытка подключения…'),
         startAttempt(retry) {
           let detail = '';
           const cb = buildRoomCallbacks(() => roomManagerRef.current, host);
-          const manager = new RoomManager(profile, {
-            ...cb, onError(message) {
-              if (roomManagerRef.current !== manager) return;
-              if (entry.current === controller) detail = message;
-              else cb.onError(message);
+          const manager = new RoomManager(
+            profile,
+            {
+              ...cb,
+              onError(message) {
+                if (roomManagerRef.current !== manager) return;
+                if (entry.current === controller) detail = message;
+                else cb.onError(message);
+              },
             },
-          }, retry);
+            retry
+          );
           roomManagerRef.current = manager;
           return {
-            start: () => host ? manager.initHost(code) : manager.joinRoom(code),
+            start: () => (host ? manager.initHost(code) : manager.joinRoom(code)),
             reason: () => detail,
             close() {
               if (roomManagerRef.current === manager) roomManagerRef.current = null;
@@ -352,9 +364,11 @@ export function App() {
       });
       controller.signal.throwIfAborted();
       setRoomCode(code);
-      setIsHost(host);
+      setIsHost(roomManagerRef.current?.isHost ?? host);
       setMyId(id);
-      setParticipants(prev => host ? [{ ...profile, id }] : [...prev.filter(p => p.id !== id), { ...profile, id }]);
+      setParticipants((prev) =>
+        host ? [{ ...profile, id }] : [...prev.filter((p) => p.id !== id), { ...profile, id }]
+      );
       saveRoomToStorage(code, host);
       const url = new URL(window.location.href);
       url.searchParams.set('room', code);
@@ -374,6 +388,7 @@ export function App() {
   }
 
   const handleUpdatePlaybackState = (partial: Partial<PlaybackState>) => {
+    if (!isHost) return;
     const nextState: PlaybackState = {
       ...playbackStateRef.current,
       ...partial,
@@ -385,29 +400,8 @@ export function App() {
     roomManagerRef.current?.sendPlaybackSync(nextState);
   };
 
-  const handleDirectUrlSubmit = (url: string) => {
-    const analysis = analyzeMediaUrl(url);
-
-    if (analysis.type === 'invalid') {
-      showToast(analysis.noticeDescription || 'Некорректная ссылка', 'error');
-      return;
-    }
-
-    if (analysis.type === 'direct_video') {
-      setExternalNotice(null);
-      handleUpdatePlaybackState({
-        sourceUrl: url,
-        sourceType: 'direct_video',
-        currentTime: 0,
-        isPlaying: false,
-      });
-    } else if (analysis.noticeTitle && analysis.noticeDescription) {
-      setExternalNotice({
-        title: analysis.noticeTitle,
-        description: analysis.noticeDescription,
-      });
-      showToast(`${analysis.noticeTitle}: используйте «Экран в эфир»`, 'info');
-    }
+  const handleDirectUrlSubmit = (sourceUrl: string) => {
+    handleUpdatePlaybackState({ ...EMPTY_PLAYBACK, sourceUrl });
   };
 
   const handleStopScreenShare = () => {
@@ -422,7 +416,17 @@ export function App() {
       const stream = await screenService.startCapture({ withAudio: true }, () => {
         handleStopScreenShare();
       });
-      setExternalNotice(null);
+      if (!roomManagerRef.current) {
+        screenService.stopCapture();
+        return;
+      }
+      if (playbackStateRef.current.isPlaying && isHost) {
+        const video = document.querySelector('video');
+        handleUpdatePlaybackState({
+          isPlaying: false,
+          currentTime: video?.currentTime ?? playbackStateRef.current.currentTime,
+        });
+      }
       setScreenStream(stream);
       setIsScreenSharing(true);
       roomManagerRef.current?.sendScreenStream(stream);
@@ -443,7 +447,7 @@ export function App() {
         },
       ]);
     } catch (err: any) {
-      showToast(err.message || 'Ошибка захвата экрана', 'error');
+      if (err.name !== 'AbortError') showToast(err.message || 'Ошибка захвата экрана', 'error');
     }
   };
 
@@ -460,10 +464,19 @@ export function App() {
     }
   };
 
-  return (
-    <div className="min-h-screen text-[#FAFAFA] flex flex-col relative">
-      <div className="studio-backdrop" aria-hidden="true" />
+  const connected = connectionStatus === 'connected' || hasChannel;
+  const chat = (
+    <ChatPanel
+      messages={chatMessages}
+      currentUserId={myId}
+      disabled={!connected}
+      onSendMessage={(text, file) => roomManagerRef.current?.sendChatMessage(text, file)}
+      hideHeader
+    />
+  );
 
+  return (
+    <div className="party-app text-[#FAFAFA] flex flex-col relative">
       <a href="#main-content" className="skip-link">
         Перейти к основному содержимому
       </a>
@@ -481,21 +494,23 @@ export function App() {
                 toastMessage.tone === 'error' ? 'bg-rose-500' : 'bg-emerald-400'
               }`}
             />
-            <span role="status" className="break-words">{toastMessage.text}</span>
+            <span role="status" className="break-words">
+              {toastMessage.text}
+            </span>
           </div>
         </div>
       )}
 
       {/* Hide Top Navbar completely in Cinema / Lights-Off Mode */}
-      {!isCinemaMode && (
+      {inRoom && !isCinemaMode && (
         <Navbar
           onGoHome={handleLeaveRoom}
-          roomCode={inRoom ? roomCode : undefined}
+          roomCode={roomCode}
           isHost={isHost}
           participantCount={participants.length}
           connectionStatus={connectionStatus}
-          activeStreamerName={activeStreamerName}
-          onEnterCinemaMode={inRoom ? () => setIsCinemaMode(true) : undefined}
+          latency={latency}
+          onRetry={() => roomManagerRef.current?.retryConnection()}
         />
       )}
 
@@ -503,206 +518,99 @@ export function App() {
         <main id="main-content" className="flex-1 flex flex-col">
           <LandingPage
             initialRoomCode={roomCode}
-            onCreateRoom={name => enter(generateRoomCode(), name, true)}
+            onCreateRoom={(name) => enter(generateRoomCode(), name, true)}
             onJoinRoom={(code, name) => enter(extractRoomCode(code), name, false)}
-            entryMessage={entryMessage} entryError={entryError}
-            onCancel={() => entry.current?.abort()} onClearError={() => setEntryError('')}
+            entryMessage={entryMessage}
+            entryError={entryError}
+            onCancel={() => entry.current?.abort()}
+            onClearError={() => setEntryError('')}
             isConnecting={isJoining}
           />
         </main>
       ) : (
         <main
           id="main-content"
-          className={
-            isCinemaMode
-              ? 'fixed inset-0 z-50 bg-black flex items-center justify-center p-0 m-0'
-              : 'cinema-room flex-1 p-2.5 sm:p-4 max-w-[1720px] w-full mx-auto flex flex-col gap-3'
-          }
+          className={isCinemaMode ? 'cinema-mode' : 'cinema-room' + (isChatVisible ? '' : ' solo')}
         >
-          <div
-            className={
-              isCinemaMode
-                ? 'w-full h-full flex'
-                : `grid grid-cols-1 ${
-                    isChatVisible ? 'lg:grid-cols-12' : 'lg:grid-cols-1'
-                  } gap-3 flex-1 items-stretch`
-            }
-          >
-            {/* Theater Stage Column */}
-            <div
-              className={
-                isCinemaMode
-                  ? 'w-full h-full flex flex-col'
-                  : `${
-                      isChatVisible
-                        ? 'lg:col-span-9'
-                        : 'lg:col-span-1 max-w-6xl mx-auto w-full'
-                    } flex flex-col gap-2.5`
-              }
+          <section className="stage" aria-label="Кинозал">
+            <VideoPlayer
+              playbackState={playbackState}
+              onUpdateState={handleUpdatePlaybackState}
+              isHost={isHost && connected}
+              isLocalSharing={isScreenSharing}
+              screenStream={screenStream}
+              activeStreamerName={activeStreamerName}
+              onStopScreenShare={isScreenSharing ? handleStopScreenShare : undefined}
+              onRequestScreenStream={() => roomManagerRef.current?.requestScreenStream()}
+              isCinemaMode={isCinemaMode}
+              onToggleCinemaMode={() => setIsCinemaMode((prev) => !prev)}
             >
-              <div className={isCinemaMode ? 'w-full h-full' : 'w-full'}>
-                <VideoPlayer
-                  playbackState={playbackState}
-                  onUpdateState={handleUpdatePlaybackState}
-                  isHost={isHost}
-                  isLocalSharing={isScreenSharing}
-                  screenStream={screenStream}
-                  activeStreamerName={activeStreamerName}
-                  onStopScreenShare={isScreenSharing ? handleStopScreenShare : undefined}
-                  onRequestScreenStream={() => roomManagerRef.current?.requestScreenStream()}
-                  externalNotice={externalNotice}
-                  onDismissNotice={() => setExternalNotice(null)}
-                  isCinemaMode={isCinemaMode}
-                  onToggleCinemaMode={() => setIsCinemaMode((prev) => !prev)}
-                >
-                  <div className="h-full min-h-0 flex flex-col">
-                    <ChatPanel
-                      messages={chatMessages}
-                      currentUserId={myId}
-                      onSendMessage={(text, file) =>
-                        roomManagerRef.current?.sendChatMessage(text, file)
-                      }
-                      hideHeader={true}
-                    />
-                  </div>
-                </VideoPlayer>
-              </div>
-
-              {!isCinemaMode && (
-                <RoomControls
-                  roomCode={roomCode}
-                  isHost={isHost}
-                  isScreenSharing={isScreenSharing}
-                  hasActiveScreenStream={Boolean(screenStream)}
-                  onStartScreenShare={handleStartScreenShare}
-                  onStopScreenShare={handleStopScreenShare}
-                  onDirectUrlSubmit={handleDirectUrlSubmit}
-                  onLeaveRoom={handleLeaveRoom}
-                  voiceService={voiceService}
-                  screenService={screenService}
-                  onVoiceStreamReady={(stream) => {
-                    roomManagerRef.current?.sendVoiceStream(stream);
-                  }}
-                  onStopVoiceStream={() => {
-                    roomManagerRef.current?.stopVoiceStream();
-                    handleMicMuteChange(true);
-                  }}
-                  onMicMuteChange={handleMicMuteChange}
-                  onSpeakingChange={handleSpeakingChange}
-                  onNotify={(msg) => showToast(msg, 'error')}
-                  connectionStatus={connectionStatus}
-                  isChatVisible={isChatVisible}
-                  onToggleChat={() =>
-                    setIsChatVisible((prev) => {
-                      const next = !prev;
-                      if (next && sidebarTab === 'chat') {
-                        setUnreadCount(0);
-                      }
-                      return next;
-                    })
-                  }
-                  onEnterCinemaMode={() => setIsCinemaMode(true)}
-                />
-              )}
-            </div>
-
-            {/* Unified Studio Sidebar (Chat + Live Viewers Tabs) */}
-            {!isCinemaMode && isChatVisible && (
-              <aside className="lg:col-span-3 studio-panel rounded-2xl flex flex-col h-[520px] lg:h-[calc(100vh-5.25rem)] overflow-hidden animate-panel-in">
-                {/* Compact Live Speaking Avatars + Tab Switcher */}
-                <div className="p-2.5 border-b border-white/[0.07] bg-[#0E0E12] space-y-2.5">
-                  {/* Live Viewers Strip */}
-                  <div className="flex items-center gap-1.5 overflow-x-auto py-0.5 px-0.5">
-                    {participants.map((p) => (
-                      <div
-                        key={p.id}
-                        title={`${p.name}${p.role === 'host' ? ' (Ведущий)' : ''}`}
-                        className={`flex items-center gap-1.5 px-2 py-1 rounded-full bg-[#18181E] border border-white/[0.07] shrink-0 text-[11px] ${
-                          p.isSpeaking ? 'speaking-halo' : ''
-                        }`}
-                      >
-                        <span
-                          className={`w-1.5 h-1.5 rounded-full ${
-                            p.isSpeaking
-                              ? 'bg-emerald-400'
-                              : !p.isAudioMuted
-                              ? 'bg-emerald-500/60'
-                              : 'bg-zinc-600'
-                          }`}
-                        />
-                        <span className="text-zinc-200 font-medium max-w-[80px] truncate">
-                          {p.name}
-                        </span>
-                      </div>
-                    ))}
-                  </div>
-
-                  {/* Segmented Sidebar Tabs */}
-                  <div className="grid grid-cols-2 p-1 rounded-xl bg-[#15151A] gap-1">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setSidebarTab('chat');
-                        setUnreadCount(0);
-                      }}
-                      className={`tactile py-1.5 px-2.5 rounded-lg text-xs font-medium flex items-center justify-center gap-1.5 cursor-pointer ${
-                        sidebarTab === 'chat'
-                          ? 'bg-[#24242C] text-[#FAFAFA]'
-                          : 'text-zinc-400 hover:text-zinc-200'
-                      }`}
-                    >
-                      <MessageSquare className="w-3.5 h-3.5" />
-                      <span>Чат</span>
-                      {unreadCount > 0 && sidebarTab !== 'chat' && (
-                        <span className="px-1.5 py-0.5 rounded-full bg-rose-500 text-white text-[10px] font-semibold tabular-nums">
-                          {unreadCount}
-                        </span>
-                      )}
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => setSidebarTab('participants')}
-                      className={`tactile py-1.5 px-2.5 rounded-lg text-xs font-medium flex items-center justify-center gap-1.5 cursor-pointer ${
-                        sidebarTab === 'participants'
-                          ? 'bg-[#24242C] text-[#FAFAFA]'
-                          : 'text-zinc-400 hover:text-zinc-200'
-                      }`}
-                    >
-                      <Users className="w-3.5 h-3.5" />
-                      <span>Зрители ({participants.length})</span>
-                    </button>
-                  </div>
-                </div>
-
-                {/* Tab Content */}
-                <div className="flex-1 overflow-hidden">
-                  {sidebarTab === 'chat' ? (
-                    <ChatPanel
-                      messages={chatMessages}
-                      currentUserId={myId}
-                      onSendMessage={(text, file) =>
-                        roomManagerRef.current?.sendChatMessage(text, file)
-                      }
-                      hideHeader={true}
-                    />
-                  ) : (
-                    <ParticipantList
-                      participants={participants}
-                      currentUserId={myId}
-                      isHost={isHost}
-                      activeStreamerId={activeStreamerId}
-                      onTransferHost={(targetId) => roomManagerRef.current?.transferHost(targetId)}
-                      onKickParticipant={(targetId) =>
-                        roomManagerRef.current?.kickParticipant(targetId)
-                      }
-                      embedded={true}
-                    />
-                  )}
-                </div>
-              </aside>
+              {chat}
+            </VideoPlayer>
+            {!isCinemaMode && (
+              <RoomControls
+                isHost={isHost}
+                enabled={connected}
+                isScreenSharing={isScreenSharing}
+                hasActiveScreenStream={Boolean(screenStream)}
+                onStartScreenShare={handleStartScreenShare}
+                onStopScreenShare={handleStopScreenShare}
+                onDirectUrlSubmit={handleDirectUrlSubmit}
+                voiceService={voiceService}
+                onVoiceStreamReady={(stream) => roomManagerRef.current?.sendVoiceStream(stream)}
+                onMicMuteChange={handleMicMuteChange}
+                onSpeakingChange={handleSpeakingChange}
+                onNotify={(msg) => showToast(msg, 'error')}
+                isChatVisible={isChatVisible}
+                unreadCount={unreadCount}
+                onToggleChat={() => {
+                  if (!isChatVisible && sidebarTab === 'chat') setUnreadCount(0);
+                  setIsChatVisible(!isChatVisible);
+                }}
+                onEnterCinemaMode={() => setIsCinemaMode(true)}
+              />
             )}
-          </div>
+          </section>
+          {!isCinemaMode && isChatVisible && (
+            <aside className="room-side animate-panel-in">
+              <div className="room-tabs" role="group" aria-label="Общение">
+                <button
+                  aria-pressed={sidebarTab === 'chat'}
+                  onClick={() => {
+                    setSidebarTab('chat');
+                    setUnreadCount(0);
+                  }}
+                >
+                  <MessageSquare size={16} />
+                  Чат
+                  {unreadCount > 0 && sidebarTab !== 'chat' && <small>{unreadCount}</small>}
+                </button>
+                <button
+                  aria-pressed={sidebarTab === 'participants'}
+                  onClick={() => setSidebarTab('participants')}
+                >
+                  <Users size={16} />
+                  Зрители <small>{participants.length}</small>
+                </button>
+              </div>
+              <div className="side-content" hidden={sidebarTab !== 'chat'}>
+                {chat}
+              </div>
+              {sidebarTab === 'participants' && (
+                <div className="side-content">
+                  <ParticipantList
+                    participants={participants}
+                    currentUserId={myId}
+                    isHost={isHost && connected}
+                    activeStreamerId={activeStreamerId}
+                    onTransferHost={(id) => roomManagerRef.current?.transferHost(id)}
+                    onKickParticipant={(id) => roomManagerRef.current?.kickParticipant(id)}
+                    embedded
+                  />
+                </div>
+              )}
+            </aside>
+          )}
         </main>
       )}
     </div>

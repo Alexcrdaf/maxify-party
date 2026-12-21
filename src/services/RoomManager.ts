@@ -1,16 +1,11 @@
-import { Peer } from 'peerjs';
+import { RoomLink } from './RoomLink';
 import type { DataConnection, MediaConnection } from 'peerjs';
-import { APP_CONFIG, computeLivePlaybackState } from '../config';
-import type {
-  Participant,
-  PlaybackState,
-  ChatMessage,
-  SignalingMessage,
-} from '../types';
+import { computeLivePlaybackState } from '../config';
+import type { Participant, PlaybackState, ChatMessage, SignalingMessage } from '../types';
 
 export interface RoomCallbacks {
   onParticipantJoined: (p: Participant) => void;
-  onParticipantLeft: (pId: string) => void;
+  onParticipantLeft: (pId: string, name?: string) => void;
   onParticipantUpdated: (p: Participant) => void;
   onPlaybackSync: (state: PlaybackState) => void;
   onChatMessage: (msg: ChatMessage) => void;
@@ -18,22 +13,23 @@ export interface RoomCallbacks {
   onKicked: () => void;
   onError: (err: string) => void;
   onConnectionStatusChange: (status: 'connecting' | 'connected' | 'disconnected' | 'reconnecting') => void;
+  onLatencyChange?: (ms: number | null) => void;
+  onChannelAvailability?: (available: boolean) => void;
   onIncomingStream: (stream: MediaStream, senderId: string, isScreenShare: boolean) => void;
   onStreamStopped?: (senderId: string, isScreenShare: boolean) => void;
   onActiveStreamerChanged?: (streamerId: string | null, streamerName?: string) => void;
 }
 
 export class RoomManager {
-  private peer: Peer | null = null;
+  private link: RoomLink | null = null;
+  private owner = false;
   public myId: string = '';
   public roomId: string = '';
   public isHost: boolean = false;
   public myProfile: Participant;
-  private connections: Map<string, DataConnection> = new Map();
   private mediaCalls: Map<string, MediaConnection> = new Map();
   private callbacks: RoomCallbacks;
-  private heartbeatTimer: ReturnType<typeof setInterval> | null = null;
-  private serverKeepAliveTimer: ReturnType<typeof setInterval> | null = null;
+  private bitrateTimer?: ReturnType<typeof setTimeout>;
   private streamRecoveryTimers: Array<ReturnType<typeof setTimeout>> = [];
   private activeLocalStream: MediaStream | null = null;
   private activeVoiceStream: MediaStream | null = null;
@@ -53,46 +49,12 @@ export class RoomManager {
     this.callbacks = callbacks;
   }
 
-  private buildPeerOptions(): Record<string, unknown> {
-    const peerOptions: Record<string, unknown> = {
-      config: {
-        iceServers: APP_CONFIG.iceServers,
-        iceCandidatePoolSize: this.freshIce ? 0 : APP_CONFIG.iceCandidatePoolSize,
-        sdpSemantics: 'unified-plan',
-      },
-    };
-
-    if (APP_CONFIG.peerJsHost) {
-      peerOptions.host = APP_CONFIG.peerJsHost;
-      peerOptions.port = APP_CONFIG.peerJsPort;
-      peerOptions.path = APP_CONFIG.peerJsPath;
-      peerOptions.secure = APP_CONFIG.peerJsSecure;
-    }
-
-    return peerOptions;
-  }
-
   private getTargetPeerIds(): string[] {
-    const ids = new Set<string>();
-    this.connections.forEach((_conn, peerId) => {
-      if (peerId && peerId !== this.myId) ids.add(peerId);
-    });
-    this.participantsMap.forEach((_p, peerId) => {
-      if (peerId && peerId !== this.myId) ids.add(peerId);
-    });
-    return Array.from(ids);
+    return Array.from(this.participantsMap.keys()).filter((id) => id !== this.myId);
   }
 
-  private sendToHostOrBroadcast(msg: SignalingMessage, excludePeerId?: string) {
-    if (this.isHost) {
-      this.broadcast(msg, excludePeerId);
-    } else {
-      const hostId = this.currentHostId || `syncwave-room-${this.roomId}`;
-      const hostConn = this.connections.get(hostId);
-      if (hostConn && hostConn.open) {
-        hostConn.send(msg);
-      }
-    }
+  private packet(type: SignalingMessage['type'], payload: unknown): SignalingMessage {
+    return { type, payload, roomId: this.roomId, senderId: this.myId, timestamp: Date.now() };
   }
 
   private clearStreamRecoveryTimers() {
@@ -104,7 +66,7 @@ export class RoomManager {
     this.clearStreamRecoveryTimers();
     if (!this.activeStreamerId || this.activeStreamerId === this.myId) return;
 
-    const delays = [1200, 2800];
+    const delays = [3500, 9000, 19000];
     delays.forEach((delay) => {
       const timer = setTimeout(() => {
         if (
@@ -120,239 +82,104 @@ export class RoomManager {
     });
   }
 
-  public async initHost(roomCode: string): Promise<string> {
+  public initHost(roomCode: string) {
+    return this.connect(roomCode, true);
+  }
+  public joinRoom(roomCode: string) {
+    return this.connect(roomCode, false);
+  }
+  public retryConnection() {
+    this.link?.retryNow();
+  }
+
+  private connect(roomCode: string, owner: boolean): Promise<string> {
     this.roomId = roomCode.toUpperCase();
-    this.isHost = true;
-    const hostPeerId = `syncwave-room-${this.roomId}`;
-    this.currentHostId = hostPeerId;
-
-    return new Promise((resolve, reject) => {
-      this.callbacks.onConnectionStatusChange('connecting');
-
-      this.peer = new Peer(hostPeerId, this.buildPeerOptions());
-
-      this.peer.on('open', (id) => {
+    this.owner = this.isHost = owner;
+    this.currentHostId = 'syncwave-room-' + this.roomId;
+    this.link = new RoomLink({
+      owner,
+      room: this.roomId,
+      freshIce: this.freshIce,
+      profile: () => this.myProfile,
+      onIdentity: (id) => {
         this.myId = id;
         this.myProfile = { ...this.myProfile, id };
         this.participantsMap.set(id, this.myProfile);
-        this.callbacks.onConnectionStatusChange('connected');
-        this.startHeartbeat();
-        this.startServerKeepAlive();
-        resolve(id);
-      });
-
-      this.peer.on('disconnected', () => {
-        if (this.peer && !this.peer.destroyed) {
-          this.callbacks.onConnectionStatusChange('reconnecting');
-          try {
-            this.peer.reconnect();
-          } catch (e) {
-            console.warn('Peer reconnect failed:', e);
-          }
-        }
-      });
-
-      this.peer.on('error', (err: any) => {
-        if (err.type === 'unavailable-id') {
-          this.callbacks.onError('Комната с таким кодом уже активна. Попробуйте другой код.');
-        } else if (err.type === 'server-error' || err.type === 'socket-error' || err.type === 'network') {
-          this.callbacks.onError(
-            'Ошибка сигнального узла WebRTC (0.peerjs.com). Если провайдер ограничивает WebSocket, попробуйте обновить страницу или сменить сеть.'
-          );
-        } else if (err.type !== 'peer-unavailable') {
-          this.callbacks.onError(`Ошибка сети WebRTC: ${err.message || err.type}`);
-        }
-        if (!this.myId) {
-          reject(err);
-        }
-      });
-
-      this.peer.on('connection', (conn) => {
-        this.handleIncomingDataConnection(conn);
-      });
-
-      this.peer.on('call', (call) => {
-        const isScreen = call.metadata?.isScreenShare === true;
-        if (!isScreen && this.activeVoiceStream) {
-          call.answer(this.activeVoiceStream);
-        } else {
-          call.answer();
+      },
+      onStatus: (status) => {
+        this.callbacks.onConnectionStatusChange(status);
+        this.notifyChannels();
+      },
+      onLatency: (ms) => this.callbacks.onLatencyChange?.(ms),
+      onData: (message, conn) => this.handleMessage(message, conn),
+      onLeave: (id) => {
+        this.notifyChannels();
+        this.removeParticipant(id);
+        this.broadcast(this.packet('participant_left', { participantId: id }));
+        if (this.currentHostId === id) this.changeHost(this.myId);
+      },
+      onCall: (call) => {
+        // Voice and screen are separate one-way calls. Never answer with a microphone.
+        if (!this.participantsMap.has(call.peer)) {
+          call.close();
+          return;
         }
         this.handleIncomingMediaCall(call);
-      });
+        call.answer();
+      },
     });
+    return this.link.start();
   }
 
-  public async joinRoom(roomCode: string): Promise<string> {
-    this.roomId = roomCode.toUpperCase();
-    this.isHost = false;
-    const hostPeerId = `syncwave-room-${this.roomId}`;
-    this.currentHostId = hostPeerId;
-
-    return new Promise((resolve, reject) => {
-      this.callbacks.onConnectionStatusChange('connecting');
-
-      let suffix = '';
-      if (typeof crypto !== 'undefined' && crypto.getRandomValues) {
-        const buf = new Uint8Array(6);
-        crypto.getRandomValues(buf);
-        suffix = Array.from(buf, (b) => b.toString(36).padStart(2, '0')).join('').slice(0, 8);
-      } else {
-        suffix = Math.random().toString(36).substring(2, 10);
-      }
-      const guestPeerId = `syncwave-guest-${this.roomId}-${suffix}`;
-      this.peer = new Peer(guestPeerId, this.buildPeerOptions());
-
-      let resolved = false;
-
-      this.peer.on('open', (id) => {
-        this.myId = id;
-        this.myProfile = { ...this.myProfile, id };
-        this.participantsMap.set(id, this.myProfile);
-
-        if (!this.peer || this.peer.destroyed) return;
-        const conn = this.peer.connect(hostPeerId, {
-          reliable: true,
-          metadata: { profile: this.myProfile },
-        });
-
-        conn.on('open', () => {
-          this.connections.set(hostPeerId, conn);
-          this.callbacks.onConnectionStatusChange('connected');
-
-          const joinMsg: SignalingMessage = {
-            type: 'join_request',
-            roomId: this.roomId,
-            senderId: this.myId,
-            payload: this.myProfile,
-            timestamp: Date.now(),
-          };
-          conn.send(joinMsg);
-          this.startHeartbeat();
-          this.startServerKeepAlive();
-          if (!resolved) {
-            resolved = true;
-            resolve(id);
-          }
-        });
-
-        conn.on('data', (data) => {
-          this.handleMessage(data as SignalingMessage, conn);
-        });
-
-        conn.on('close', () => {
-          this.callbacks.onConnectionStatusChange('disconnected');
-          this.callbacks.onError('Соединение с ведущим комнаты завершено.');
-          if (!resolved) reject(new Error('Ведущий отключился до начала сеанса.'));
-        });
-
-        conn.on('error', (err) => {
-          this.callbacks.onError(`Ошибка соединения с залом: ${err}`);
-          if (!resolved) reject(err);
-        });
-      });
-
-      this.peer.on('disconnected', () => {
-        if (this.peer && !this.peer.destroyed) {
-          this.callbacks.onConnectionStatusChange('reconnecting');
-          try {
-            this.peer.reconnect();
-          } catch (e) {
-            console.warn('Guest peer reconnect failed:', e);
-          }
-        }
-      });
-
-      this.peer.on('error', (err: any) => {
-        if (err.type === 'peer-unavailable') {
-          if (!resolved) {
-            this.callbacks.onError(`Зал «${this.roomId}» не найден или ещё не открыт ведущим.`);
-            reject(err);
-          }
-        } else if (err.type === 'server-error' || err.type === 'socket-error' || err.type === 'network') {
-          this.callbacks.onError(
-            'Не удалось связаться с сигнальным сервером WebRTC (0.peerjs.com). Проверьте сеть или обновите страницу.'
-          );
-          if (!resolved) reject(err);
-        } else {
-          this.callbacks.onError(`Ошибка сети: ${err.message || err.type}`);
-          if (!resolved) reject(err);
-        }
-      });
-
-      this.peer.on('call', (call) => {
-        const isScreen = call.metadata?.isScreenShare === true;
-        if (!isScreen && this.activeVoiceStream) {
-          call.answer(this.activeVoiceStream);
-        } else {
-          call.answer();
-        }
-        this.handleIncomingMediaCall(call);
-      });
-    });
+  private notifyChannels() {
+    const live = this.link && Array.from(this.link.connections.values()).some((ch) => ch.open);
+    this.callbacks.onChannelAvailability?.(navigator.onLine !== false && Boolean(live));
   }
 
-  private handleIncomingDataConnection(conn: DataConnection) {
-    if (this.connections.size >= APP_CONFIG.maxParticipants) {
-      conn.send({
-        type: 'kick',
-        roomId: this.roomId,
-        senderId: this.myId,
-        payload: { targetId: conn.peer, reason: 'Зал заполнен (достигнут лимит зрителей)' },
-        timestamp: Date.now(),
-      } as SignalingMessage);
-      conn.close();
-      return;
-    }
-
-    conn.on('open', () => {
-      this.connections.set(conn.peer, conn);
+  private removeParticipant(id: string) {
+    const leaving = this.participantsMap.get(id);
+    if (!leaving) return;
+    this.participantsMap.delete(id);
+    this.messageCounters.delete(id);
+    this.balanceScreenVideo();
+    this.mediaCalls.forEach((call) => {
+      if (call.peer === id) call.close();
     });
+    if (this.activeStreamerId === id) this.clearRemoteScreen(id);
+    this.callbacks.onParticipantLeft(id, leaving.name);
+  }
 
-    conn.on('data', (data) => {
-      this.handleMessage(data as SignalingMessage, conn);
-    });
+  private clearRemoteScreen(id: string) {
+    this.activeStreamerId = null;
+    this.activeStreamerName = '';
+    this.hasRemoteScreenStream = false;
+    this.clearStreamRecoveryTimers();
+    this.callbacks.onActiveStreamerChanged?.(null);
+    this.callbacks.onStreamStopped?.(id, true);
+  }
 
-    conn.on('close', () => {
-      const leftId = conn.peer;
-      this.connections.delete(leftId);
-      this.participantsMap.delete(leftId);
-
-      if (this.activeStreamerId === leftId) {
-        this.activeStreamerId = null;
-        this.activeStreamerName = '';
-        this.hasRemoteScreenStream = false;
-        this.callbacks.onActiveStreamerChanged?.(null);
-        this.callbacks.onStreamStopped?.(leftId, true);
-      }
-
-      this.callbacks.onParticipantLeft(leftId);
-      this.broadcast({
-        type: 'participant_left',
-        roomId: this.roomId,
-        senderId: this.myId,
-        payload: { participantId: leftId },
-        timestamp: Date.now(),
-      });
-    });
+  private offerStreams(id: string) {
+    if (id === this.myId) return;
+    if (this.activeLocalStream) this.callPeerWithStream(id, this.activeLocalStream, true);
+    if (this.activeVoiceStream) this.callPeerWithStream(id, this.activeVoiceStream, false);
   }
 
   public callPeerWithStream(peerId: string, stream: MediaStream, isScreenShare: boolean) {
-    if (!this.peer || this.peer.destroyed || !peerId || peerId === this.myId) return;
+    const peer = this.link?.peer;
+    if (!peer?.open || !this.participantsMap.has(peerId) || peerId === this.myId) return;
     const callKey = `out_${peerId}_${isScreenShare ? 'screen' : 'voice'}`;
 
     const existingCall = this.mediaCalls.get(callKey);
     if (existingCall) {
       try {
-        existingCall.off('close');
-        existingCall.off('stream');
+        existingCall.removeAllListeners();
         existingCall.close();
       } catch {}
       this.mediaCalls.delete(callKey);
     }
 
     try {
-      const call = this.peer.call(peerId, stream, {
+      const call = peer.call(peerId, stream, {
         metadata: {
           isScreenShare,
           streamerName: this.myProfile.name,
@@ -361,42 +188,43 @@ export class RoomManager {
       if (call) {
         this.mediaCalls.set(callKey, call);
 
-        if (isScreenShare) {
-          try {
-            const pc = (call as any).peerConnection as RTCPeerConnection;
-            if (pc && pc.getSenders) {
-              const viewerCount = Math.max(1, this.getTargetPeerIds().length);
-              // Scale bitrate cleanly for 2+ simultaneous viewers so host uplink stays smooth
-              const targetMaxBitrate =
-                viewerCount <= 2 ? 3500000 : Math.max(1500000, Math.floor(7000000 / viewerCount));
-
-              const applyBitrateLimit = () => {
-                const videoSender = pc.getSenders().find((s) => s.track?.kind === 'video');
-                if (videoSender && videoSender.getParameters) {
-                  const params = videoSender.getParameters();
-                  if (!params.encodings || params.encodings.length === 0) {
-                    params.encodings = [{}];
-                  }
-                  params.encodings[0].maxBitrate = targetMaxBitrate;
-                  videoSender.setParameters(params).catch(() => {});
-                }
-              };
-              setTimeout(applyBitrateLimit, 450);
-            }
-          } catch {}
-        }
+        if (isScreenShare) this.balanceScreenVideo();
 
         call.on('close', () => {
-          this.mediaCalls.delete(callKey);
+          if (this.mediaCalls.get(callKey) === call) this.mediaCalls.delete(callKey);
         });
         call.on('error', (err) => {
           console.warn(`Outgoing media call error on ${callKey}:`, err);
-          this.mediaCalls.delete(callKey);
+          if (this.mediaCalls.get(callKey) === call) this.mediaCalls.delete(callKey);
         });
       }
     } catch (err) {
       console.warn(`Error calling peer ${peerId} with ${isScreenShare ? 'screen' : 'voice'}:`, err);
     }
+  }
+
+  // An extra viewer shares the same upstream connection. Update existing
+  // senders too, and restore quality when people leave.
+  private balanceScreenVideo() {
+    clearTimeout(this.bitrateTimer);
+    if (!this.isScreenSharing) return;
+    this.bitrateTimer = setTimeout(() => {
+      const count = Math.max(1, this.getTargetPeerIds().length);
+      const budget = Math.min(3_500_000, Math.floor(7_000_000 / count));
+      this.mediaCalls.forEach((call, key) => {
+        if (!key.startsWith('out_') || !key.endsWith('_screen')) return;
+        const sender = call.peerConnection?.getSenders().find((s) => s.track?.kind === 'video');
+        if (!sender?.getParameters || !sender.setParameters) return;
+        const params = sender.getParameters();
+        const encoding = params.encodings?.[0];
+        if (!encoding) return;
+        encoding.maxBitrate = budget;
+        encoding.maxFramerate = count > 2 ? 30 : 60;
+        sender.setParameters(params).catch(() => {
+          /* browser-managed bitrate */
+        });
+      });
+    }, 500);
   }
 
   private handleIncomingMediaCall(call: MediaConnection) {
@@ -406,8 +234,7 @@ export class RoomManager {
     const existingCall = this.mediaCalls.get(callKey);
     if (existingCall && existingCall !== call) {
       try {
-        existingCall.off('close');
-        existingCall.off('stream');
+        existingCall.removeAllListeners();
         existingCall.close();
       } catch {}
       this.mediaCalls.delete(callKey);
@@ -415,41 +242,34 @@ export class RoomManager {
 
     this.mediaCalls.set(callKey, call);
 
-    call.on('stream', (remoteStream) => {
-      if (isScreen) {
-        this.hasRemoteScreenStream = true;
-        this.activeStreamerId = call.peer;
-        const senderName =
-          call.metadata?.streamerName || this.participantsMap.get(call.peer)?.name || 'Участник';
-        this.activeStreamerName = senderName;
-        this.clearStreamRecoveryTimers();
-        this.callbacks.onActiveStreamerChanged?.(call.peer, senderName);
-      }
-
-      this.callbacks.onIncomingStream(remoteStream, call.peer, isScreen);
-
-      remoteStream.getTracks().forEach((track) => {
-        track.onended = () => {
-          if (isScreen) {
-            this.hasRemoteScreenStream = false;
-          }
-          this.callbacks.onStreamStopped?.(call.peer, isScreen);
-        };
-      });
-    });
-
-    call.on('close', () => {
+    const lost = () => {
+      if (this.mediaCalls.get(callKey) !== call) return;
       this.mediaCalls.delete(callKey);
       if (isScreen) {
+        if (this.activeStreamerId !== call.peer) return;
         this.hasRemoteScreenStream = false;
+        this.scheduleStreamRecovery();
       }
       this.callbacks.onStreamStopped?.(call.peer, isScreen);
+    };
+    call.on('stream', (stream) => {
+      if (this.mediaCalls.get(callKey) !== call) return;
+      if (isScreen) {
+        if (this.activeStreamerId && this.activeStreamerId !== call.peer) return;
+        this.hasRemoteScreenStream = true;
+        this.activeStreamerId = call.peer;
+        this.activeStreamerName = this.participantsMap.get(call.peer)?.name || 'Участник';
+        this.clearStreamRecoveryTimers();
+        this.callbacks.onActiveStreamerChanged?.(call.peer, this.activeStreamerName);
+      }
+      this.callbacks.onIncomingStream(stream, call.peer, isScreen);
+      const tracks = isScreen ? stream.getVideoTracks() : stream.getAudioTracks();
+      tracks.forEach((track) => {
+        track.onended = lost;
+      });
     });
-
-    call.on('error', (err) => {
-      console.warn(`MediaConnection error on ${callKey}:`, err);
-      this.mediaCalls.delete(callKey);
-    });
+    call.on('close', lost);
+    call.on('error', lost);
   }
 
   private checkRateLimit(peerId: string): boolean {
@@ -468,303 +288,179 @@ export class RoomManager {
     return false;
   }
 
-  private handleMessage(msg: SignalingMessage, conn: DataConnection) {
-    if (msg.roomId !== this.roomId) return;
+  private upsert(p: Participant) {
+    if (!p?.id || typeof p.name !== 'string') return;
+    const exists = this.participantsMap.has(p.id);
+    this.participantsMap.set(p.id, p);
+    if (exists) this.callbacks.onParticipantUpdated(p);
+    else this.callbacks.onParticipantJoined(p);
+  }
 
-    if (this.checkRateLimit(conn.peer)) {
-      console.warn(`Rate limit exceeded for peer: ${conn.peer}, dropping message ${msg.type}`);
+  private admit(conn: DataConnection, profile: Participant) {
+    this.notifyChannels();
+    const participant: Participant = {
+      ...profile,
+      id: conn.peer,
+      name: profile.name.slice(0, 20),
+      role: conn.peer === this.currentHostId ? 'host' : 'viewer',
+      connectedAt: Date.now(),
+    };
+    this.messageCounters.delete(conn.peer);
+    this.upsert(participant);
+    conn.send(
+      this.packet('room_state', {
+        activeStreamerId: this.activeStreamerId,
+        activeStreamerName: this.activeStreamerName,
+        hostId: this.currentHostId,
+        hostProfile: this.participantsMap.get(this.currentHostId),
+        participants: Array.from(this.participantsMap.values()),
+        playbackState: this.lastPlaybackState ? computeLivePlaybackState(this.lastPlaybackState) : null,
+      })
+    );
+    this.broadcast(this.packet('participant_joined', participant), conn.peer);
+    this.offerStreams(conn.peer);
+  }
+
+  private syncRoom(msg: SignalingMessage) {
+    const { participants, activeStreamerId, activeStreamerName, playbackState, hostId } = msg.payload;
+    const ids = new Set(participants.map((p: Participant) => p?.id));
+    for (const id of this.participantsMap.keys()) {
+      if (!ids.has(id)) this.removeParticipant(id);
+    }
+    participants.forEach((p: Participant) => this.upsert(p));
+    if (hostId && hostId !== this.currentHostId) this.changeHost(hostId);
+    if (playbackState) {
+      this.lastPlaybackState = playbackState;
+      this.callbacks.onPlaybackSync(playbackState);
+    }
+    if (this.activeLocalStream && (!activeStreamerId || activeStreamerId === this.myId)) {
+      this.sendScreenStream(this.activeLocalStream);
+    } else if (activeStreamerId) {
+      this.setStreamer(activeStreamerId, activeStreamerName);
+    } else if (this.activeStreamerId) {
+      this.clearRemoteScreen(this.activeStreamerId);
+    }
+    if (this.activeVoiceStream) this.sendVoiceStream(this.activeVoiceStream);
+  }
+
+  private setStreamer(id: string, name: string) {
+    if (id !== this.myId && this.activeLocalStream) this.stopScreenStream();
+    if (this.activeStreamerId !== id) {
+      if (this.activeStreamerId) this.clearRemoteScreen(this.activeStreamerId);
+      this.hasRemoteScreenStream = false;
+    }
+    this.activeStreamerId = id;
+    this.activeStreamerName = name || 'Участник';
+    this.callbacks.onActiveStreamerChanged?.(id, this.activeStreamerName);
+    if (id !== this.myId && !this.hasRemoteScreenStream) this.scheduleStreamRecovery();
+  }
+
+  private handleMessage(msg: SignalingMessage, conn: DataConnection) {
+    if (msg.type === 'join_request' && this.owner) {
+      this.admit(conn, msg.payload);
       return;
     }
-
-    const isFromHost = conn.peer === this.currentHostId || conn.peer === this.myId;
-
+    if (msg.type === 'room_state' && !this.owner) {
+      this.syncRoom(msg);
+      return;
+    }
+    if (
+      this.owner &&
+      ['chat_message', 'participant_update', 'request_screen_stream'].includes(msg.type) &&
+      this.checkRateLimit(conn.peer)
+    )
+      return;
+    // Only the creator can announce membership. A delegated host's requests
+    // must reach the creator over that participant's own connection.
+    const canControl = !this.owner || conn.peer === this.currentHostId;
+    const { payload } = msg;
     switch (msg.type) {
-      case 'join_request': {
-        if (this.isHost) {
-          const participant: Participant = {
-            ...msg.payload,
-            id: conn.peer,
-            role: 'viewer',
-            connectedAt: Date.now(),
-          };
-          this.participantsMap.set(conn.peer, participant);
-          this.callbacks.onParticipantJoined(participant);
-
-          const livePlayback = this.lastPlaybackState
-            ? (computeLivePlaybackState(this.lastPlaybackState) as PlaybackState)
-            : null;
-
-          conn.send({
-            type: 'room_state',
-            roomId: this.roomId,
-            senderId: this.myId,
-            payload: {
-              isScreenSharing: Boolean(this.activeStreamerId),
-              activeStreamerId: this.activeStreamerId,
-              activeStreamerName: this.activeStreamerName,
-              hostId: this.myId,
-              hostProfile: this.myProfile,
-              participants: Array.from(this.participantsMap.values()),
-              playbackState: livePlayback,
-            },
-            timestamp: Date.now(),
-          } as SignalingMessage);
-
-          // If host is sharing screen, immediately push stream to the newcomer
-          if (this.activeLocalStream && this.isScreenSharing) {
-            setTimeout(() => {
-              if (this.activeLocalStream && this.isScreenSharing) {
-                this.callPeerWithStream(conn.peer, this.activeLocalStream, true);
-              }
-            }, 220);
-          }
-
-          // If host has active voice, connect voice stream to the newcomer
-          if (this.activeVoiceStream) {
-            setTimeout(() => {
-              if (this.activeVoiceStream) {
-                this.callPeerWithStream(conn.peer, this.activeVoiceStream, false);
-              }
-            }, 380);
-          }
-
-          // Broadcast newcomer to all other participants (so any guest who is streaming/speaking also calls newcomer!)
-          this.broadcast(
-            {
-              type: 'participant_joined',
-              roomId: this.roomId,
-              senderId: this.myId,
-              payload: participant,
-              timestamp: Date.now(),
-            },
-            conn.peer
-          );
+      case 'participant_joined':
+        if (!this.owner && payload?.id) {
+          this.upsert(payload);
+          this.offerStreams(payload.id);
         }
+        return;
+      case 'participant_left':
+        if (!this.owner) this.removeParticipant(payload?.participantId);
+        return;
+      case 'participant_update': {
+        if (payload?.id !== msg.senderId || typeof payload.name !== 'string') return;
+        const p = this.participantsMap.get(payload.id);
+        if (!p) return;
+        msg.payload = { ...payload, role: p.role, name: payload.name.slice(0, 20) };
+        this.upsert(msg.payload);
         break;
       }
-
-      case 'room_state': {
-        if (msg.payload?.hostId) {
-          this.currentHostId = msg.payload.hostId;
-        }
-        if (Array.isArray(msg.payload?.participants)) {
-          msg.payload.participants.forEach((p: Participant) => {
-            this.participantsMap.set(p.id, p);
-            this.callbacks.onParticipantJoined(p);
-          });
-        } else if (msg.payload?.hostProfile) {
-          this.participantsMap.set(msg.payload.hostProfile.id, msg.payload.hostProfile);
-          this.callbacks.onParticipantJoined(msg.payload.hostProfile);
-        }
-
-        if (msg.payload?.activeStreamerId) {
-          this.activeStreamerId = msg.payload.activeStreamerId;
-          this.activeStreamerName = msg.payload.activeStreamerName || 'Ведущий';
-          this.callbacks.onActiveStreamerChanged?.(this.activeStreamerId, this.activeStreamerName);
-          this.scheduleStreamRecovery();
-        }
-
-        if (msg.payload?.playbackState) {
-          this.lastPlaybackState = msg.payload.playbackState;
-          this.callbacks.onPlaybackSync(msg.payload.playbackState);
-        }
-        break;
-      }
-
-      case 'participant_joined': {
-        const newPeer = msg.payload as Participant;
-        if (newPeer?.id) {
-          this.participantsMap.set(newPeer.id, newPeer);
-          this.callbacks.onParticipantJoined(newPeer);
-
-          // Mesh media: if WE (even as a guest!) are currently sharing screen or voice, call the newly joined viewer directly!
-          if (this.activeLocalStream && this.isScreenSharing && newPeer.id !== this.myId) {
-            setTimeout(() => {
-              if (this.activeLocalStream && this.isScreenSharing) {
-                this.callPeerWithStream(newPeer.id, this.activeLocalStream, true);
-              }
-            }, 250);
-          }
-          if (this.activeVoiceStream && newPeer.id !== this.myId) {
-            setTimeout(() => {
-              if (this.activeVoiceStream) {
-                this.callPeerWithStream(newPeer.id, this.activeVoiceStream, false);
-              }
-            }, 420);
-          }
-        }
-        break;
-      }
-
-      case 'participant_left': {
-        const leftId = msg.payload?.participantId;
-        if (leftId) {
-          this.participantsMap.delete(leftId);
-          if (this.activeStreamerId === leftId) {
-            this.activeStreamerId = null;
-            this.activeStreamerName = '';
-            this.hasRemoteScreenStream = false;
-            this.clearStreamRecoveryTimers();
-            this.callbacks.onActiveStreamerChanged?.(null);
-            this.callbacks.onStreamStopped?.(leftId, true);
-          }
-          this.callbacks.onParticipantLeft(leftId);
-        }
-        break;
-      }
-
       case 'stream_started': {
-        const { streamerId, streamerName } = msg.payload || {};
-        if (streamerId) {
-          this.activeStreamerId = streamerId;
-          this.activeStreamerName = streamerName || 'Участник';
-          this.callbacks.onActiveStreamerChanged?.(streamerId, this.activeStreamerName);
-
-          if (streamerId !== this.myId) {
-            // If another user took over screen sharing while we were sharing, cleanly stop our local share
-            if (this.isScreenSharing && this.activeLocalStream) {
-              this.activeLocalStream.getTracks().forEach((t) => t.stop());
-              this.activeLocalStream = null;
-              this.isScreenSharing = false;
-            }
-            this.hasRemoteScreenStream = false;
-            this.scheduleStreamRecovery();
-          }
-
-          if (this.isHost) {
-            this.broadcast(msg, conn.peer);
-          }
-        }
+        if (payload?.streamerId !== msg.senderId) return;
+        const streamer = this.participantsMap.get(msg.senderId);
+        if (!streamer) return;
+        this.setStreamer(streamer.id, streamer.name);
         break;
       }
-
       case 'request_screen_stream': {
-        const requesterId = msg.payload?.requesterId || conn.peer;
-        if (this.activeLocalStream && this.isScreenSharing && requesterId !== this.myId) {
-          this.callPeerWithStream(requesterId, this.activeLocalStream, true);
-        } else if (
-          this.isHost &&
-          this.activeStreamerId &&
-          this.activeStreamerId !== this.myId
-        ) {
-          // Forward request to the guest who is currently streaming
-          const streamerConn = this.connections.get(this.activeStreamerId);
-          if (streamerConn && streamerConn.open) {
-            streamerConn.send({
-              type: 'request_screen_stream',
-              roomId: this.roomId,
-              senderId: this.myId,
-              payload: { requesterId },
-              timestamp: Date.now(),
-            } as SignalingMessage);
-          }
+        const requesterId = this.owner ? conn.peer : payload?.requesterId;
+        if (this.activeLocalStream) this.callPeerWithStream(requesterId, this.activeLocalStream, true);
+        else if (this.owner && this.activeStreamerId) {
+          this.link?.connections
+            .get(this.activeStreamerId)
+            ?.send(this.packet('request_screen_stream', { requesterId }));
         }
-        break;
+        return;
       }
-
-      case 'stream_stopped': {
-        const { isScreen } = msg.payload || {};
-        const screenFlag = isScreen !== false;
-        if (screenFlag && this.activeStreamerId === msg.senderId) {
-          this.activeStreamerId = null;
-          this.activeStreamerName = '';
-          this.hasRemoteScreenStream = false;
-          this.clearStreamRecoveryTimers();
-          this.callbacks.onActiveStreamerChanged?.(null);
-        }
-        this.callbacks.onStreamStopped?.(msg.senderId, screenFlag);
-        if (this.isHost) {
-          this.broadcast(msg, conn.peer);
-        }
+      case 'stream_stopped':
+        if (payload?.isScreen === false) this.callbacks.onStreamStopped?.(msg.senderId, false);
+        else if (this.activeStreamerId === msg.senderId) this.clearRemoteScreen(msg.senderId);
         break;
-      }
-
       case 'playback_sync':
-        if (!this.isHost && !isFromHost) {
-          console.warn('Playback sync ignored from non-host peer:', conn.peer);
+        if (!canControl || typeof payload?.sourceUrl !== 'string' || !Number.isFinite(payload.currentTime))
           return;
-        }
-        this.lastPlaybackState = msg.payload;
-        this.callbacks.onPlaybackSync(msg.payload);
-        if (this.isHost) {
-          this.broadcast(msg, conn.peer);
-        }
+        this.lastPlaybackState = { ...payload, lastUpdated: Date.now() };
+        this.callbacks.onPlaybackSync(this.lastPlaybackState!);
         break;
-
       case 'chat_message': {
-        const msgPayload = msg.payload as ChatMessage;
-        if (msgPayload?.file) {
-          const size = msgPayload.file.size || 0;
-          const dataUrlLen = msgPayload.file.dataUrl?.length || 0;
-          if (size > 15 * 1024 * 1024 || dataUrlLen > 22 * 1024 * 1024) {
-            console.warn('Rejected oversized chat attachment from:', conn.peer);
-            return;
-          }
-        }
-        this.callbacks.onChatMessage(msgPayload);
-        if (this.isHost) {
-          this.broadcast(msg, conn.peer);
-        }
+        const p = this.participantsMap.get(msg.senderId);
+        if (!p || typeof payload?.text !== 'string' || payload.text.length > 1000) return;
+        const file = payload.file;
+        if (
+          file &&
+          (typeof file.type !== 'string' ||
+            typeof file.name !== 'string' ||
+            typeof file.dataUrl !== 'string' ||
+            file.size > 15 * 1024 * 1024 ||
+            file.dataUrl.length > 22 * 1024 * 1024)
+        )
+          return;
+        msg.payload = { ...payload, senderId: p.id, senderName: p.name, isSystem: false };
+        this.callbacks.onChatMessage(msg.payload);
         break;
       }
-
       case 'transfer_host':
-        if (!isFromHost && !this.isHost) {
-          console.warn('Unauthorized transfer_host attempt from:', conn.peer);
-          return;
-        }
-        this.currentHostId = msg.payload.newHostId;
-        if (msg.payload.newHostId === this.myId) {
-          this.isHost = true;
-          this.callbacks.onHostTransferred(this.myId);
-        } else {
-          this.isHost = false;
-          this.callbacks.onHostTransferred(msg.payload.newHostId);
-        }
-        break;
-
+        if (canControl && this.participantsMap.has(payload?.newHostId)) this.changeHost(payload.newHostId);
+        return;
       case 'kick':
-        if (!isFromHost) {
-          console.warn('Unauthorized kick attempt ignored from:', conn.peer);
-          return;
-        }
-        if (msg.payload?.targetId === this.myId) {
+        if (this.owner) {
+          if (canControl && payload?.targetId !== conn.peer) this.link?.kick(payload?.targetId);
+        } else if (payload?.targetId === this.myId) {
           this.callbacks.onKicked();
           this.destroy();
         }
-        break;
-
-      case 'participant_update':
-        if (msg.payload?.id) {
-          this.participantsMap.set(msg.payload.id, msg.payload);
-        }
-        this.callbacks.onParticipantUpdated(msg.payload);
-        if (this.isHost) {
-          this.broadcast(msg, conn.peer);
-        }
-        break;
-
-      case 'ping':
-        conn.send({
-          type: 'pong',
-          roomId: this.roomId,
-          senderId: this.myId,
-          payload: null,
-          timestamp: Date.now(),
-        } as SignalingMessage);
-        break;
+        return;
+      default:
+        return;
     }
+    if (this.owner) this.broadcast(msg, conn.peer);
   }
 
-  public broadcast(msg: SignalingMessage, excludePeerId?: string) {
-    this.connections.forEach((conn, peerId) => {
-      if (peerId !== excludePeerId && conn.open) {
-        conn.send(msg);
-      }
+  private broadcast(msg: SignalingMessage, excludePeerId?: string) {
+    this.link?.connections.forEach((conn, peerId) => {
+      if (peerId !== excludePeerId && conn.open) conn.send(msg);
     });
   }
 
   public sendPlaybackSync(state: PlaybackState) {
+    if (!this.isHost) return;
     this.lastPlaybackState = state;
     const msg: SignalingMessage = {
       type: 'playback_sync',
@@ -773,7 +469,7 @@ export class RoomManager {
       payload: state,
       timestamp: Date.now(),
     };
-    this.sendToHostOrBroadcast(msg);
+    this.broadcast(msg);
   }
 
   public updateMyProfile(partial: Partial<Participant>) {
@@ -794,10 +490,16 @@ export class RoomManager {
       payload: this.myProfile,
       timestamp: Date.now(),
     };
-    this.sendToHostOrBroadcast(msg);
+    this.broadcast(msg);
   }
 
   public requestScreenStream() {
+    if (this.owner && this.activeStreamerId) {
+      this.link?.connections
+        .get(this.activeStreamerId)
+        ?.send(this.packet('request_screen_stream', { requesterId: this.myId }));
+      return;
+    }
     const msg: SignalingMessage = {
       type: 'request_screen_stream',
       roomId: this.roomId,
@@ -805,7 +507,7 @@ export class RoomManager {
       payload: { requesterId: this.myId },
       timestamp: Date.now(),
     };
-    this.sendToHostOrBroadcast(msg);
+    this.broadcast(msg);
   }
 
   public sendChatMessage(text: string, file?: import('../types').ChatAttachment) {
@@ -826,7 +528,7 @@ export class RoomManager {
       timestamp: Date.now(),
     };
 
-    this.sendToHostOrBroadcast(msg);
+    this.broadcast(msg);
     this.callbacks.onChatMessage(chatMsg);
   }
 
@@ -857,7 +559,7 @@ export class RoomManager {
       payload: { isScreen: false },
       timestamp: Date.now(),
     };
-    this.sendToHostOrBroadcast(msg);
+    this.broadcast(msg);
   }
 
   public sendScreenStream(stream: MediaStream) {
@@ -878,7 +580,7 @@ export class RoomManager {
       },
       timestamp: Date.now(),
     };
-    this.sendToHostOrBroadcast(startMsg);
+    this.broadcast(startMsg);
 
     this.getTargetPeerIds().forEach((peerId) => {
       this.callPeerWithStream(peerId, stream, true);
@@ -916,98 +618,54 @@ export class RoomManager {
         payload: { isScreen: true },
         timestamp: Date.now(),
       };
-      this.sendToHostOrBroadcast(msg);
+      this.broadcast(msg);
     }
   }
 
   public kickParticipant(targetId: string) {
-    if (!this.isHost) return;
-    const conn = this.connections.get(targetId);
-    if (conn && conn.open) {
-      conn.send({
-        type: 'kick',
-        roomId: this.roomId,
-        senderId: this.myId,
-        payload: { targetId, reason: 'Исключён ведущим зала' },
-        timestamp: Date.now(),
-      } as SignalingMessage);
-      conn.close();
-      this.connections.delete(targetId);
-      this.participantsMap.delete(targetId);
-    }
+    if (!this.isHost || targetId === this.myId) return;
+    if (this.owner) this.link?.kick(targetId);
+    else if (targetId !== this.link?.hub) this.broadcast(this.packet('kick', { targetId }));
+    else this.callbacks.onError('Создатель поддерживает связь зала. Его нельзя исключить.');
   }
 
-  public transferHost(newHostId: string) {
-    if (!this.isHost) return;
-    this.isHost = false;
+  private changeHost(newHostId: string) {
     this.currentHostId = newHostId;
-    this.broadcast({
-      type: 'transfer_host',
-      roomId: this.roomId,
-      senderId: this.myId,
-      payload: { newHostId },
-      timestamp: Date.now(),
+    this.isHost = this.myId === newHostId;
+    this.participantsMap.forEach((p, id) => {
+      this.participantsMap.set(id, { ...p, role: id === newHostId ? 'host' : 'viewer' });
     });
+    this.myProfile = { ...this.myProfile, role: this.isHost ? 'host' : 'viewer' };
+    if (this.owner) this.broadcast(this.packet('transfer_host', { newHostId }));
     this.callbacks.onHostTransferred(newHostId);
   }
 
-  private startHeartbeat() {
-    if (this.heartbeatTimer) clearInterval(this.heartbeatTimer);
-    this.heartbeatTimer = setInterval(() => {
-      if (this.connections.size > 0) {
-        this.broadcast({
-          type: 'ping',
-          roomId: this.roomId,
-          senderId: this.myId,
-          payload: null,
-          timestamp: Date.now(),
-        });
-      }
-    }, APP_CONFIG.heartbeatIntervalMs);
-  }
-
-  private startServerKeepAlive() {
-    if (this.serverKeepAliveTimer) clearInterval(this.serverKeepAliveTimer);
-    this.serverKeepAliveTimer = setInterval(() => {
-      if (this.peer && !this.peer.destroyed) {
-        if (this.peer.disconnected) {
-          try {
-            this.peer.reconnect();
-          } catch (e) {
-            console.warn('Keep-alive reconnect attempt failed:', e);
-          }
-        } else {
-          try {
-            const socket: any = (this.peer as any).socket;
-            if (socket && typeof socket._send === 'function') {
-              socket._send({ type: 'HEARTBEAT' });
-            }
-          } catch {}
-        }
-      }
-    }, 25000);
+  public transferHost(newHostId: string) {
+    if (!this.isHost || !this.participantsMap.has(newHostId)) return;
+    if (this.owner) this.changeHost(newHostId);
+    else this.broadcast(this.packet('transfer_host', { newHostId }));
   }
 
   public destroy() {
-    if (this.heartbeatTimer) clearInterval(this.heartbeatTimer);
-    if (this.serverKeepAliveTimer) clearInterval(this.serverKeepAliveTimer);
+    const link = this.link;
+    if (!link) return;
+    this.link = null;
+    clearTimeout(this.bitrateTimer);
     this.clearStreamRecoveryTimers();
-    this.stopScreenStream();
-    this.stopVoiceStream();
-    this.connections.forEach((conn) => { conn.removeAllListeners(); conn.close(); });
-    this.connections.clear();
-    this.mediaCalls.forEach((call) => call.close());
+    this.activeLocalStream?.getTracks().forEach((track) => track.stop());
+    this.activeLocalStream = this.activeVoiceStream = null;
+    this.mediaCalls.forEach((call) => {
+      call.removeAllListeners();
+      call.close();
+    });
     this.mediaCalls.clear();
+    link.destroy();
     this.messageCounters.clear();
     this.participantsMap.clear();
     this.lastPlaybackState = null;
     this.activeStreamerId = null;
     this.hasRemoteScreenStream = false;
-    if (this.peer) {
-      this.peer.removeAllListeners();
-      this.peer.destroy();
-      this.peer = null;
-    }
+    this.callbacks.onChannelAvailability?.(false);
     this.callbacks.onConnectionStatusChange('disconnected');
   }
 }

@@ -24,13 +24,11 @@ interface VideoPlayerProps {
   playbackState: PlaybackState;
   onUpdateState: (newState: Partial<PlaybackState>) => void;
   isHost: boolean;
-   isLocalSharing?: boolean;
+  isLocalSharing?: boolean;
   screenStream: MediaStream | null;
   activeStreamerName?: string | null;
   onStopScreenShare?: () => void;
   onRequestScreenStream?: () => void;
-  externalNotice?: { title: string; description: string } | null;
-  onDismissNotice?: () => void;
   isCinemaMode?: boolean;
   onToggleCinemaMode?: () => void;
   children?: React.ReactNode;
@@ -47,8 +45,6 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
   activeStreamerName,
   onStopScreenShare,
   onRequestScreenStream,
-  externalNotice,
-  onDismissNotice,
   isCinemaMode = false,
   onToggleCinemaMode,
   children,
@@ -58,7 +54,8 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
   const videoRef = useRef<HTMLVideoElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const idleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const isSyncingRef = useRef(false);
+  const lastSync = useRef(0);
+  const [mediaError, setMediaError] = useState(false);
 
   const [isPlaying, setIsPlaying] = useState(false);
   const [duration, setDuration] = useState(0);
@@ -71,12 +68,11 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
   const [hudLockedHidden, setHudLockedHidden] = useState(false);
   const [localShowChatOverlay, setLocalShowChatOverlay] = useState(false);
 
-  const showChatOverlay =
-    isChatOpenInPlayer !== undefined ? isChatOpenInPlayer : localShowChatOverlay;
-  const toggleChatOverlay =
-    onToggleInPlayerChat || (() => setLocalShowChatOverlay((prev) => !prev));
+  const showChatOverlay = isChatOpenInPlayer !== undefined ? isChatOpenInPlayer : localShowChatOverlay;
+  const toggleChatOverlay = onToggleInPlayerChat || (() => setLocalShowChatOverlay((prev) => !prev));
 
-  const hasSource = Boolean(playbackState.sourceUrl || screenStream);
+  const waitingStream = !screenStream && !!activeStreamerName;
+  const hasSource = Boolean(screenStream || (playbackState.sourceUrl && !waitingStream));
 
   const wakeHud = useCallback(() => {
     setHudVisible(true);
@@ -150,12 +146,17 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
 
   // Sync incoming direct video PlaybackState
   useEffect(() => {
-    if (!videoRef.current || screenStream) return;
-
+    if (!videoRef.current || screenStream || !playbackState.sourceUrl) return;
     const video = videoRef.current;
-    isSyncingRef.current = true;
+    if (waitingStream) {
+      video.pause();
+      return;
+    }
 
-    if (playbackState.sourceUrl && video.src !== playbackState.sourceUrl) {
+    if (video.getAttribute('src') !== playbackState.sourceUrl) {
+      setMediaError(false);
+      setDuration(0);
+      setCurrentTime(0);
       video.src = playbackState.sourceUrl;
       video.load();
     }
@@ -171,7 +172,7 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
     }
 
     const timeDiff = Math.abs(video.currentTime - playbackState.currentTime);
-    if (timeDiff > APP_CONFIG.syncThresholdSeconds) {
+    if (timeDiff > (playbackState.isPlaying ? APP_CONFIG.syncThresholdSeconds : 0.075)) {
       video.currentTime = playbackState.currentTime;
     }
 
@@ -180,13 +181,7 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
     }
 
     setIsPlaying(playbackState.isPlaying);
-
-    const timer = setTimeout(() => {
-      isSyncingRef.current = false;
-    }, 400);
-
-    return () => clearTimeout(timer);
-  }, [playbackState, screenStream]);
+  }, [playbackState, screenStream, waitingStream]);
 
   const handleUnblockAudio = () => {
     const video = videoRef.current;
@@ -195,11 +190,13 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
     setIsMuted(false);
     video.muted = false;
     video.volume = volume > 0 ? volume : 0.9;
-    video.play().catch(() => {});
+    if (volume === 0) setVolume(0.9);
+    if (screenStream || playbackState.isPlaying) video.play().catch(() => {});
   };
 
   const togglePlay = useCallback(() => {
-    if (!videoRef.current || screenStream) return;
+    if (!videoRef.current || screenStream || !isHost) return;
+    lastSync.current = performance.now();
 
     if (videoRef.current.paused) {
       videoRef.current.play().catch(() => {});
@@ -210,32 +207,38 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
       setIsPlaying(false);
       onUpdateState({ isPlaying: false, currentTime: videoRef.current.currentTime });
     }
-  }, [screenStream, onUpdateState]);
+  }, [screenStream, onUpdateState, isHost]);
 
   const handleSeek = (newTime: number) => {
-    if (!videoRef.current || screenStream) return;
+    if (!videoRef.current || screenStream || !isHost) return;
+    lastSync.current = performance.now();
     videoRef.current.currentTime = newTime;
     setCurrentTime(newTime);
     onUpdateState({ currentTime: newTime });
   };
 
   const seekRelative = (deltaSec: number) => {
-    if (!videoRef.current || screenStream) return;
-    const next = Math.max(0, Math.min(duration || 1000, currentTime + deltaSec));
+    if (!videoRef.current || screenStream || !isHost) return;
+    const next = Math.max(0, Math.min(duration || 1000, videoRef.current.currentTime + deltaSec));
     handleSeek(next);
   };
 
   const toggleMute = useCallback(() => {
-    if (!videoRef.current) return;
+    if (!videoRef.current || isLocalSharing) return;
     if (autoplayBlockedAudio) {
       handleUnblockAudio();
+      return;
+    }
+    if (volume === 0) {
+      setVolume(0.9);
+      setIsMuted(false);
       return;
     }
     const next = !isMuted;
     videoRef.current.muted = next;
     setIsMuted(next);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isMuted, autoplayBlockedAudio]);
+  }, [isMuted, autoplayBlockedAudio, isLocalSharing, playbackState.isPlaying, screenStream, volume]);
 
   const handleVolumeChange = (newVol: number) => {
     if (!videoRef.current) return;
@@ -247,7 +250,7 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
   };
 
   const toggleFullscreen = useCallback(() => {
-    if (!containerRef.current) return;
+    if (!containerRef.current || !document.fullscreenEnabled) return;
     if (!document.fullscreenElement) {
       containerRef.current.requestFullscreen().catch(() => {});
     } else {
@@ -258,17 +261,16 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
   // Keyboard shortcuts for comfortable movie watching (F = Fullscreen, M = Mute, Space = Play/Pause)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (document.querySelector('dialog[open]') || e.ctrlKey || e.altKey || e.metaKey) return;
       const target = e.target as HTMLElement | null;
       if (
         target &&
-        (target.tagName === 'INPUT' ||
-          target.tagName === 'TEXTAREA' ||
-          target.isContentEditable)
+        (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)
       ) {
         return;
       }
 
-      if (e.code === 'Space' && hasSource && !screenStream) {
+      if (e.code === 'Space' && hasSource && !screenStream && isHost && target?.tagName !== 'BUTTON') {
         e.preventDefault();
         togglePlay();
         wakeHud();
@@ -282,7 +284,7 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
 
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [hasSource, screenStream, togglePlay, toggleFullscreen, toggleMute, wakeHud]);
+  }, [hasSource, screenStream, isHost, togglePlay, toggleFullscreen, toggleMute, wakeHud]);
 
   const formatTime = (secs: number) => {
     if (!Number.isFinite(secs) || secs < 0) return '00:00';
@@ -295,18 +297,20 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
     return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
   };
 
-  const shouldShowControls = hasSource && !hudLockedHidden && (hudVisible || showChatOverlay);
-  const hideCursor = hasSource && !hudVisible && !showChatOverlay;
+  const shouldShowControls =
+    hasSource && !hudLockedHidden && (hudVisible || showChatOverlay || (!screenStream && !isPlaying));
+  const hideCursor = hasSource && !shouldShowControls && !hudVisible;
 
   return (
     <div
       ref={containerRef}
+      onFocus={wakeHud}
       onMouseMove={wakeHud}
       onTouchStart={wakeHud}
       onClick={() => {
         wakeHud();
       }}
-      className={`relative overflow-hidden bg-black flex items-center justify-center select-none transition-all duration-300 ${
+      className={`movie relative overflow-hidden bg-black flex items-center justify-center select-none transition-all duration-300 ${
         isCinemaMode || isFullscreen
           ? 'w-full h-full rounded-none border-0'
           : 'w-full aspect-video rounded-2xl border border-white/[0.08] shadow-[0_24px_60px_rgba(0,0,0,0.7)]'
@@ -316,14 +320,34 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
       <video
         ref={videoRef}
         playsInline
-        crossOrigin="anonymous"
-        onTimeUpdate={() => {
-          if (videoRef.current) setCurrentTime(videoRef.current.currentTime);
+        onTimeUpdate={(e) => {
+          const video = e.currentTarget;
+          setCurrentTime(video.currentTime);
+          if (
+            isHost &&
+            !screenStream &&
+            !waitingStream &&
+            !video.paused &&
+            performance.now() - lastSync.current > 5000
+          ) {
+            lastSync.current = performance.now();
+            onUpdateState({ currentTime: video.currentTime, isPlaying: true });
+          }
         }}
-        onLoadedMetadata={() => {
-          if (videoRef.current) setDuration(videoRef.current.duration);
+        onLoadedMetadata={(e) => {
+          setMediaError(false);
+          setDuration(e.currentTarget.duration);
+          if (!screenStream && playbackState.currentTime > 0)
+            e.currentTarget.currentTime = playbackState.currentTime;
         }}
-        onEnded={() => setIsPlaying(false)}
+        onError={() => {
+          if (!screenStream && playbackState.sourceUrl) setMediaError(true);
+        }}
+        onEnded={(e) => {
+          setIsPlaying(false);
+          if (isHost && !screenStream)
+            onUpdateState({ isPlaying: false, currentTime: e.currentTarget.currentTime });
+        }}
         onDoubleClick={toggleFullscreen}
         onClick={(e) => {
           e.stopPropagation();
@@ -336,7 +360,7 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
       />
 
       {/* Unmute Prompt if Browser Blocked Unmuted Autoplay */}
-      {screenStream && autoplayBlockedAudio && !isLocalSharing && (
+      {hasSource && !mediaError && autoplayBlockedAudio && !isLocalSharing && (
         <button
           type="button"
           onClick={(e) => {
@@ -346,7 +370,7 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
           className="tactile absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 z-40 flex items-center gap-2.5 px-5 py-3 rounded-full bg-[#FAFAFA] text-[#09090B] text-xs sm:text-sm font-semibold shadow-[0_12px_40px_rgba(0,0,0,0.8)] cursor-pointer"
         >
           <Volume2 className="w-4 h-4 text-rose-600" />
-          <span>Нажмите, чтобы включить звук эфира</span>
+          <span>Включить звук</span>
         </button>
       )}
 
@@ -359,8 +383,8 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
             {isLocalSharing
               ? 'Вы делитесь экраном'
               : activeStreamerName
-              ? `Эфир: ${activeStreamerName}`
-              : 'Прямой эфир экрана'}
+                ? `Эфир: ${activeStreamerName}`
+                : 'Прямой эфир экрана'}
           </span>
           {onStopScreenShare && isLocalSharing && (
             <button
@@ -378,8 +402,18 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
       )}
 
       {/* Top-Right Minimal Controls when HUD is Locked or Cinema Mode is active */}
-      {hasSource && hudVisible && (hudLockedHidden || isCinemaMode) && (
+      {(hudVisible || !hasSource) && (hudLockedHidden || isCinemaMode || (!hasSource && isFullscreen)) && (
         <div className="absolute top-3.5 right-3.5 z-40 flex items-center gap-1.5">
+          {!hasSource && isFullscreen && (
+            <button
+              type="button"
+              className="icon-button studio-hud"
+              onClick={toggleFullscreen}
+              title="Выйти из полноэкранного режима"
+            >
+              <Minimize2 size={18} />
+            </button>
+          )}
           {hudLockedHidden && (
             <button
               type="button"
@@ -413,58 +447,56 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
         </div>
       )}
 
-      {/* Empty Standby Screen */}
       {!hasSource && (
-        <div className="cinema-empty absolute inset-0 flex flex-col items-center justify-center p-6 text-center bg-[#0B0B0E] z-20">
-          <div className="inline-flex items-center gap-2 px-2.5 py-1 rounded-md bg-white/[0.04] border border-white/[0.07] text-[11px] font-mono uppercase tracking-widest text-zinc-400 mb-3">
-            <span className="w-1.5 h-1.5 rounded-full bg-zinc-500" />
-            <span>Кинозал</span>
+        <div className="standby">
+          <div>
+            <h2>{waitingStream ? 'Подключаемся к эфиру…' : isHost ? 'Зал открыт' : 'Ждём начала показа'}</h2>
+            <p>
+              {waitingStream
+                ? 'Экран показывает ' + activeStreamerName
+                : isHost
+                  ? 'Пригласите друзей и выберите видео или покажите свой экран.'
+                  : 'Видео появится здесь, как только ведущий начнёт показ.'}
+            </p>
+            {waitingStream ? (
+              <button onClick={onRequestScreenStream}>
+                <RefreshCw size={16} />
+                Запросить поток
+              </button>
+            ) : (
+              isHost &&
+              !isCinemaMode && (
+                <button
+                  onClick={() =>
+                    onUpdateState({
+                      sourceUrl:
+                        'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/BigBuckBunny.mp4',
+                      sourceType: 'direct_video',
+                      currentTime: 0,
+                      isPlaying: true,
+                    })
+                  }
+                >
+                  <Play fill="currentColor" size={14} />
+                  Тестовое видео
+                </button>
+              )
+            )}
           </div>
-          <h3 className="text-lg sm:text-xl font-semibold text-[#FAFAFA] font-display mb-1.5">
-            Готов к началу показа
-          </h3>
-          <p className="text-xs sm:text-[13px] text-zinc-400 max-w-md mb-6 leading-relaxed">
-            Запустите видео по ссылке или поделитесь экраном. Все в зале увидят показ одновременно.
-          </p>
-          {isHost && (
-            <button
-              type="button"
-              onClick={() =>
-                onUpdateState({
-                  sourceUrl:
-                    'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/BigBuckBunny.mp4',
-                  sourceType: 'direct_video',
-                  currentTime: 0,
-                  isPlaying: false,
-                })
-              }
-              className="tactile py-2.5 px-4 rounded-xl bg-white/[0.09] hover:bg-white/[0.15] border border-white/[0.1] text-[#FAFAFA] font-medium text-xs cursor-pointer"
-            >
-              Включить тестовое видео
-            </button>
-          )}
         </div>
       )}
-
-      {/* External Notice */}
-      {externalNotice && (
-        <div className="animate-toast-in absolute top-3.5 left-3.5 right-3.5 z-30 p-3.5 rounded-xl studio-hud text-xs text-zinc-200 flex items-start justify-between gap-3">
-          <div className="flex items-start gap-2.5">
-            <span className="w-2 h-2 rounded-full bg-amber-400 mt-1 shrink-0" />
-            <div>
-              <span className="font-semibold text-white block mb-0.5">{externalNotice.title}</span>
-              <span className="text-zinc-400 leading-relaxed">{externalNotice.description}</span>
-            </div>
-          </div>
-          {onDismissNotice && (
-            <button
-              type="button"
-              onClick={onDismissNotice}
-              className="text-zinc-400 hover:text-white p-1 cursor-pointer"
-            >
-              <X className="w-3.5 h-3.5" />
-            </button>
-          )}
+      {mediaError && !screenStream && hasSource && (
+        <div role="alert" className="video-error">
+          Видео не загрузилось.
+          <button
+            onClick={() => {
+              setMediaError(false);
+              videoRef.current?.load();
+              if (playbackState.isPlaying) videoRef.current?.play().catch(() => setMediaError(true));
+            }}
+          >
+            Повторить
+          </button>
         </div>
       )}
 
@@ -472,7 +504,7 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
       {hasSource && (
         <div
           onClick={(e) => e.stopPropagation()}
-          className={`absolute bottom-3 inset-x-3 sm:bottom-4 sm:inset-x-4 max-w-4xl mx-auto rounded-xl studio-hud px-3.5 py-2.5 z-30 flex flex-col gap-2 transition-all duration-200 ${
+          className={`player-hud absolute bottom-3 inset-x-3 sm:bottom-4 sm:inset-x-4 max-w-4xl mx-auto rounded-xl studio-hud px-3.5 py-2.5 z-30 flex flex-col gap-2 transition-all duration-200 ${
             shouldShowControls
               ? 'opacity-100 translate-y-0 pointer-events-auto'
               : 'opacity-0 translate-y-2 pointer-events-none'
@@ -487,6 +519,15 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
               <input
                 type="range"
                 min={0}
+                aria-label="Позиция видео"
+                disabled={!isHost}
+                step="0.1"
+                style={{
+                  background:
+                    'linear-gradient(to right, #c3adff ' +
+                    (duration ? (currentTime / duration) * 100 : 0) +
+                    '%, #ffffff42 0)',
+                }}
                 max={duration || 100}
                 value={currentTime}
                 onChange={(e) => handleSeek(Number(e.target.value))}
@@ -502,7 +543,7 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
           <div className="flex items-center justify-between gap-2">
             {/* Left Playback & Volume */}
             <div className="flex items-center gap-1.5 sm:gap-2">
-              {!screenStream && (
+              {!screenStream && isHost && (
                 <>
                   <button
                     type="button"
@@ -536,29 +577,32 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
               )}
 
               {/* Volume */}
-              <div className="flex items-center gap-2 px-2 py-1 rounded-lg bg-white/[0.06]">
-                <button
-                  type="button"
-                  onClick={toggleMute}
-                  className="tactile text-zinc-300 hover:text-white cursor-pointer"
-                  title={isMuted ? 'Включить звук (M)' : 'Выключить звук (M)'}
-                >
-                  {isMuted || volume === 0 || autoplayBlockedAudio ? (
-                    <VolumeX className="w-4 h-4 text-rose-400" />
-                  ) : (
-                    <Volume2 className="w-4 h-4" />
-                  )}
-                </button>
-                <input
-                  type="range"
-                  min="0"
-                  max="1"
-                  step="0.05"
-                  value={isMuted || autoplayBlockedAudio ? 0 : volume}
-                  onChange={(e) => handleVolumeChange(Number(e.target.value))}
-                  className="cinema-range w-14 sm:w-18"
-                />
-              </div>
+              {!isLocalSharing && (
+                <div className="volume flex items-center gap-2 px-2 py-1 rounded-lg bg-white/[0.06]">
+                  <button
+                    type="button"
+                    onClick={toggleMute}
+                    className="tactile text-zinc-300 hover:text-white cursor-pointer"
+                    title={isMuted ? 'Включить звук (M)' : 'Выключить звук (M)'}
+                  >
+                    {isMuted || volume === 0 || autoplayBlockedAudio ? (
+                      <VolumeX className="w-4 h-4 text-rose-400" />
+                    ) : (
+                      <Volume2 className="w-4 h-4" />
+                    )}
+                  </button>
+                  <input
+                    type="range"
+                    min="0"
+                    max="1"
+                    aria-label="Громкость"
+                    step="0.05"
+                    value={isMuted || autoplayBlockedAudio ? 0 : volume}
+                    onChange={(e) => handleVolumeChange(Number(e.target.value))}
+                    className="cinema-range w-14 sm:w-18"
+                  />
+                </div>
+              )}
             </div>
 
             {/* Right View Controls (Chat, Re-sync, Lock HUD, Hide Site UI, Fullscreen) */}
@@ -584,7 +628,7 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
                       ? 'bg-[#FAFAFA] text-[#09090B]'
                       : 'bg-white/[0.06] hover:bg-white/[0.12] text-zinc-300 hover:text-white'
                   }`}
-                  title="Поверхностный чат поверх видео"
+                  title="Чат поверх видео"
                 >
                   <MessageSquare className="w-3.5 h-3.5" />
                   <span className="hidden sm:inline">Чат</span>
@@ -625,7 +669,7 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
                   ) : (
                     <>
                       <EyeOff className="w-3.5 h-3.5" />
-                      <span className="hidden sm:inline">Без UI</span>
+                      <span className="hidden sm:inline">Кино</span>
                     </>
                   )}
                 </button>
@@ -635,13 +679,10 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
                 type="button"
                 onClick={toggleFullscreen}
                 className="tactile p-1.5 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] text-zinc-300 hover:text-white cursor-pointer"
+                hidden={!document.fullscreenEnabled}
                 title="Во весь экран (F)"
               >
-                {isFullscreen ? (
-                  <Minimize2 className="w-4 h-4" />
-                ) : (
-                  <Maximize2 className="w-4 h-4" />
-                )}
+                {isFullscreen ? <Minimize2 className="w-4 h-4" /> : <Maximize2 className="w-4 h-4" />}
               </button>
             </div>
           </div>
@@ -652,7 +693,7 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
       {showChatOverlay && children && (
         <div
           onClick={(e) => e.stopPropagation()}
-          className={`animate-panel-in absolute z-40 flex flex-col pointer-events-auto rounded-2xl overflow-hidden studio-hud ${
+          className={`movie-chat animate-panel-in absolute z-40 flex flex-col pointer-events-auto rounded-2xl overflow-hidden studio-hud ${
             isFullscreen || isCinemaMode
               ? 'top-14 right-4 w-80 h-[min(24rem,calc(100%-8.5rem))]'
               : 'top-3 right-3 sm:top-4 sm:right-4 w-72 sm:w-80 h-[min(22rem,calc(100%-6.25rem))]'

@@ -19,8 +19,6 @@ export interface AppConfig {
 function buildIceServers(): RTCIceServer[] {
   const servers: RTCIceServer[] = [
     { urls: 'stun:stun.l.google.com:19302' },
-    { urls: 'stun:stun1.l.google.com:19302' },
-    { urls: 'stun:stun2.l.google.com:19302' },
     { urls: 'stun:stun.cloudflare.com:3478' },
   ];
 
@@ -43,7 +41,7 @@ export const APP_CONFIG: AppConfig = {
   peerJsPath: import.meta.env.VITE_PEERJS_PATH || '/',
   peerJsSecure: import.meta.env.VITE_PEERJS_SECURE !== 'false',
   iceServers: buildIceServers(),
-  iceCandidatePoolSize: 4,
+  iceCandidatePoolSize: 1,
   roomCodeLength: 6,
   syncThresholdSeconds: 1.2,
   heartbeatIntervalMs: 5000,

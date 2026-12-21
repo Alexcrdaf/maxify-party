@@ -4,13 +4,14 @@ export interface ScreenShareOptions {
 }
 
 export class ScreenCaptureService {
+  private generation = 0;
   private currentStream: MediaStream | null = null;
 
   public isSupported(): boolean {
     return Boolean(
       typeof navigator !== 'undefined' &&
-        navigator.mediaDevices &&
-        typeof navigator.mediaDevices.getDisplayMedia === 'function'
+      navigator.mediaDevices &&
+      typeof navigator.mediaDevices.getDisplayMedia === 'function'
     );
   }
 
@@ -24,6 +25,7 @@ export class ScreenCaptureService {
       );
     }
 
+    const generation = ++this.generation;
     try {
       const targetFps = options.frameRate || 60;
       const displayMediaOptions: any = {
@@ -51,7 +53,11 @@ export class ScreenCaptureService {
         stream = await navigator.mediaDevices.getDisplayMedia(displayMediaOptions);
       } catch (firstErr: any) {
         // Fallback for browsers that don't support advanced audio constraint objects in getDisplayMedia (e.g. Firefox)
-        if (options.withAudio) {
+        if (
+          options.withAudio &&
+          generation === this.generation &&
+          (firstErr.name === 'TypeError' || firstErr.name === 'OverconstrainedError')
+        ) {
           const fallbackOptions: any = {
             video: {
               frameRate: { ideal: targetFps, max: targetFps },
@@ -64,6 +70,10 @@ export class ScreenCaptureService {
         }
       }
 
+      if (generation !== this.generation) {
+        stream.getTracks().forEach((track) => track.stop());
+        throw new DOMException('Зал закрыт', 'AbortError');
+      }
       this.currentStream = stream;
 
       const videoTrack = stream.getVideoTracks()[0];
@@ -79,7 +89,9 @@ export class ScreenCaptureService {
           // Fallback gracefully if applyConstraints is not fully supported
         }
 
+        if (generation !== this.generation) throw new DOMException('Зал закрыт', 'AbortError');
         videoTrack.onended = () => {
+          if (this.currentStream !== stream) return;
           this.stopCapture();
           if (onEndedCallback) {
             onEndedCallback();
@@ -89,6 +101,7 @@ export class ScreenCaptureService {
 
       return stream;
     } catch (err: any) {
+      if (generation !== this.generation) throw new DOMException('Зал закрыт', 'AbortError');
       if (err.name === 'NotAllowedError') {
         throw new Error('Захват экрана отменён пользователем или доступ запрещён в настройках браузера.');
       } else if (err.name === 'NotFoundError') {
@@ -106,12 +119,12 @@ export class ScreenCaptureService {
 
   public hasActiveStream(): boolean {
     return Boolean(
-      this.currentStream &&
-        this.currentStream.getTracks().some((track) => track.readyState === 'live')
+      this.currentStream && this.currentStream.getTracks().some((track) => track.readyState === 'live')
     );
   }
 
   public stopCapture() {
+    this.generation++;
     if (this.currentStream) {
       this.currentStream.getTracks().forEach((track) => track.stop());
       this.currentStream = null;

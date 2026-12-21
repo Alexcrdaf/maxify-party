@@ -25,7 +25,7 @@ export const ParticipantList: React.FC<ParticipantListProps> = ({
     <div
       className={
         embedded
-          ? 'flex flex-col h-full p-3'
+          ? 'participants flex flex-col h-full p-3'
           : 'studio-panel p-3.5 rounded-2xl flex flex-col h-full'
       }
     >
@@ -54,7 +54,7 @@ export const ParticipantList: React.FC<ParticipantListProps> = ({
             >
               <div className="flex items-center gap-2.5 min-w-0">
                 <div
-                  className={`w-8 h-8 rounded-full bg-[#222228] border border-white/10 flex items-center justify-center text-xs font-semibold text-[#FAFAFA] shrink-0 ${
+                  className={`avatar w-8 h-8 rounded-full bg-[#222228] border border-white/10 flex items-center justify-center text-xs font-semibold text-[#FAFAFA] shrink-0 ${
                     p.isSpeaking ? 'speaking-halo' : ''
                   }`}
                 >
@@ -63,12 +63,8 @@ export const ParticipantList: React.FC<ParticipantListProps> = ({
 
                 <div className="min-w-0">
                   <div className="flex items-center gap-1.5">
-                    <span className="text-xs font-medium text-[#FAFAFA] truncate">
-                      {p.name}
-                    </span>
-                    {isMe && (
-                      <span className="text-[10px] text-zinc-400 shrink-0">(вы)</span>
-                    )}
+                    <span className="text-xs font-medium text-[#FAFAFA] truncate">{p.name}</span>
+                    {isMe && <span className="text-[10px] text-zinc-400 shrink-0">(вы)</span>}
                   </div>
                   <div className="flex items-center gap-2 mt-0.5">
                     <span
@@ -94,11 +90,7 @@ export const ParticipantList: React.FC<ParticipantListProps> = ({
                   }`}
                   title={p.isAudioMuted ? 'Микрофон выключен' : 'Микрофон включён'}
                 >
-                  {p.isAudioMuted ? (
-                    <MicOff className="w-3.5 h-3.5" />
-                  ) : (
-                    <Mic className="w-3.5 h-3.5" />
-                  )}
+                  {p.isAudioMuted ? <MicOff className="w-3.5 h-3.5" /> : <Mic className="w-3.5 h-3.5" />}
                 </span>
 
                 {isHost && !isMe && (
@@ -114,7 +106,12 @@ export const ParticipantList: React.FC<ParticipantListProps> = ({
                     <button
                       type="button"
                       onClick={() => onKickParticipant(p.id)}
-                      title="Исключить из зала"
+                      disabled={p.id.startsWith('syncwave-room-')}
+                      title={
+                        p.id.startsWith('syncwave-room-')
+                          ? 'Создатель поддерживает связь зала'
+                          : 'Исключить из зала'
+                      }
                       className="tactile p-1.5 rounded-lg text-zinc-500 hover:text-rose-400 hover:bg-rose-500/10 cursor-pointer"
                     >
                       <UserMinus className="w-3.5 h-3.5" />

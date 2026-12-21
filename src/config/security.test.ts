@@ -92,7 +92,7 @@ describe('Security & Crash Resilience Test Suite', () => {
     APP_CONFIG.iceServers.forEach((server) => {
       expect(server.urls).toBeDefined();
       if (typeof server.urls === 'string') {
-        expect(server.urls.startsWith('stun:') || server.urls.startsWith('turn:')).toBe(true);
+        expect(server.urls.startsWith('stun:') || server.urls.startsWith('turn:') || server.urls.startsWith('turns:')).toBe(true);
       }
     });
   });

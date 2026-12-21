@@ -20,16 +20,36 @@ export async function openSession(options: {
       const limit = new Promise<never>((_, reject) => {
         cancel = () => reject(signal.reason);
         signal.addEventListener('abort', cancel, { once: true });
-        timer = setTimeout(() => reject(new Error('Сервер или ведущий не ответил вовремя. Проверьте сеть и убедитесь, что зал открыт.')), timeout);
+        timer = setTimeout(
+          () =>
+            reject(
+              new Error('Сервер или ведущий не ответил вовремя. Проверьте сеть и убедитесь, что зал открыт.')
+            ),
+          timeout
+        );
       });
       return await Promise.race([attempt.start(), limit]);
     } catch (error) {
       const detail = attempt.reason();
       attempt.close();
       signal.throwIfAborted();
-      const type = (error as {type?: string} | null)?.type;
-      if (index || (type && ['peer-unavailable','invalid-id','unavailable-id','invalid-key','browser-incompatible'].includes(type))) {
-        throw new Error(detail || (error instanceof Error ? error.message : 'Не удалось войти. Попробуйте ещё раз.'));
+      const type = (error as { type?: string } | null)?.type;
+      if (
+        index ||
+        (type &&
+          [
+            'offline',
+            'rejected',
+            'peer-unavailable',
+            'invalid-id',
+            'unavailable-id',
+            'invalid-key',
+            'browser-incompatible',
+          ].includes(type))
+      ) {
+        throw new Error(
+          detail || (error instanceof Error ? error.message : 'Не удалось войти. Попробуйте ещё раз.')
+        );
       }
       options.onRetry();
     } finally {

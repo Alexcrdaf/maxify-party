@@ -1,4 +1,5 @@
 export class VoiceChatService {
+  private generation = 0;
   private localStream: MediaStream | null = null;
   private audioContext: AudioContext | null = null;
   private analyser: AnalyserNode | null = null;
@@ -27,6 +28,7 @@ export class VoiceChatService {
 
     // Clean up any stale context before acquiring fresh stream
     this.stop();
+    const generation = this.generation;
 
     try {
       const constraints: MediaStreamConstraints = {
@@ -40,6 +42,10 @@ export class VoiceChatService {
       };
 
       const stream = await navigator.mediaDevices.getUserMedia(constraints);
+      if (generation !== this.generation) {
+        stream.getTracks().forEach((track) => track.stop());
+        throw new DOMException('Зал закрыт', 'AbortError');
+      }
       this.localStream = stream;
 
       // Voice activity detection (VAD) via Web Audio API
@@ -49,6 +55,7 @@ export class VoiceChatService {
         if (this.audioContext.state === 'suspended') {
           await this.audioContext.resume();
         }
+        if (generation !== this.generation) throw new DOMException('Зал закрыт', 'AbortError');
         const source = this.audioContext.createMediaStreamSource(stream);
         this.analyser = this.audioContext.createAnalyser();
         this.analyser.fftSize = 256;
@@ -80,6 +87,8 @@ export class VoiceChatService {
 
       return stream;
     } catch (err: any) {
+      if (generation !== this.generation) throw new DOMException('Зал закрыт', 'AbortError');
+      this.stop();
       if (err.name === 'NotAllowedError') {
         throw new Error('Доступ к микрофону заблокирован. Разрешите доступ в настройках браузера.');
       }
@@ -108,10 +117,14 @@ export class VoiceChatService {
   }
 
   public hasActiveStream(): boolean {
-    return Boolean(this.localStream && this.localStream.getAudioTracks().some((t) => t.readyState === 'live'));
+    return Boolean(
+      this.localStream && this.localStream.getAudioTracks().some((t) => t.readyState === 'live')
+    );
   }
 
   public stop() {
+    this.generation++;
+    this.analyser = null;
     if (this.animFrameId) {
       cancelAnimationFrame(this.animFrameId);
       this.animFrameId = null;
@@ -126,4 +139,3 @@ export class VoiceChatService {
     }
   }
 }
-
