@@ -3,18 +3,18 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-    <title>Maxify — Совместный кинозал</title>
+    <title>Maxify Party — Совместный кинозал</title>
     <meta name="description" content="Maxify — приватный совместный просмотр фильмов и трансляций в реальном времени." />
 
-    <meta name="theme-color" content="#09090B" />
+    <meta name="theme-color" content="#090b19" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-    <meta name="apple-mobile-web-app-title" content="Maxify" />
+    <meta name="apple-mobile-web-app-title" content="Maxify Party" />
 
     <!-- Content Security Policy -->
     <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src 'self' data: blob: https:; media-src 'self' blob: https: data:; connect-src 'self' wss://0.peerjs.com https://0.peerjs.com https://*.peerjs.com wss://*.peerjs.com https:;" />
 
-    <link rel="icon" type="image/png" href="./icon.png" />
+    <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
     <link rel="apple-touch-icon" href="./apple-touch-icon.png" />
     <link rel="manifest" href="./manifest.json" />
 
@@ -24,86 +24,10 @@
         window.top.location = window.self.location;
       }
     </script>
-    <script type="module" crossorigin src="./assets/party-orbit.js?v=4"></script>
-    <link rel="stylesheet" crossorigin href="./assets/index-CJ0XN7C_.css">
-  <style id="maxify-refined">
-:root{color-scheme:dark;--bg-panel:#18191ed9;--border-hairline:#ffffff12;--border-strong:#ffffff24;--ease-spring:cubic-bezier(.2,.85,.25,1.35)}
-body{font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI",sans-serif;letter-spacing:-.025em;background:#0b0c10!important}
-
-.font-display,h1,h2,h3{letter-spacing:-.038em;font-weight:650;text-wrap:balance}
-.tracking-widest,.tracking-wider{letter-spacing:.065em}
-.studio-backdrop{background:radial-gradient(ellipse at 50% -10%,#343946 0%,transparent 55%),radial-gradient(ellipse at 90% 90%,#191e2a 0%,transparent 45%),#0b0c10}
-.studio-panel,.studio-hud{border:1px solid #ffffff17;border-top-color:#ffffff29;border-bottom-color:#ffffff16;background:linear-gradient(180deg,#ffffff07,transparent 40%,#0000000d),#191b21e8;box-shadow:inset 0 1px 0 #ffffff08,inset 0 -1px 0 #ffffff05,0 12px 36px #0005;border-radius:24px;}
-button{letter-spacing:-.025em;font-weight:550;cursor:pointer;transition:transform .28s cubic-bezier(.2,.85,.25,1.35),background-color .2s,box-shadow .2s,border-color .2s,opacity .2s}
-button:not(:disabled):not([class*="rounded-full"]){border-radius:14px}
-button[class*="bg-"]:not([class*="bg-transparent"]){box-shadow:inset 0 1px 0 #ffffff25,inset 0 -1px 0 #ffffff12,0 3px 9px #0002}
-button.bg-white,button[class*="bg-[#FAFAFA]"]{background:linear-gradient(#fff,#e3e5eb);color:#14151a;box-shadow:inset 0 1px 0 #fff,0 4px 16px #ffffff12}
-@media(hover:hover){button:not(:disabled):hover{filter:brightness(1.06)}}
-button:not(:disabled):active,.tactile:active:not(:disabled){filter:brightness(.94)}
-button:disabled{cursor:default}
-button:focus-visible{outline:2px solid #a6c9ff;outline-offset:3px}
-button svg{flex-shrink:0}
-button.font-semibold{font-weight:600}
-.studio-input,input:not([type="range"]):not([type="checkbox"]):not([type="radio"]):not([type="file"]),textarea{letter-spacing:-.02em;border-radius:14px;border:1px solid #ffffff16;border-top-color:#ffffff26;background-color:#ffffff08;box-shadow:inset 0 1px 2px #0002}
-.studio-input:focus,input:focus-visible,textarea:focus-visible{border-color:#86b6ff88;box-shadow:0 0 0 3px #68a4ff20}
-.studio-input::placeholder{color:#92939d;opacity:1}
-.studio-input,textarea,select{transition:background-color .2s,border-color .2s,box-shadow .2s}
-.studio-input:focus,textarea:focus{background-color:#ffffff0d}
-select{color:inherit;background-color:#22242b;border:1px solid #ffffff20;border-radius:12px;padding:.5em .7em;font:inherit}
-select option{background:#22242b;color:#fafafa}
-button[aria-pressed="true"],button[aria-selected="true"]{border-color:#ffffff35;box-shadow:inset 0 1px 0 #ffffff20,inset 0 -1px 0 #ffffff0a}
-input[type="checkbox"],input[type="radio"]{accent-color:#87b7ff}
-[role="menu"]{border:1px solid #ffffff20;border-top-color:#ffffff30;border-radius:16px;box-shadow:0 12px 32px #0006}
-[role="menuitem"]{border-radius:9px}
-@media(hover:hover){.studio-input:hover:not(:focus){border-color:#ffffff30}}
-header{border-bottom-color:#ffffff19!important}
-.studio-hud{background:linear-gradient(180deg,#ffffff0a,transparent 65%),#15171cde;border-radius:20px;box-shadow:inset 0 1px 0 #ffffff12,inset 0 -1px 0 #ffffff06,0 8px 28px #0006}
-@supports not (backdrop-filter:blur(1px)){.studio-panel,.studio-hud{background:#191b21}}
-.cinema-range{height:5px;background:#ffffff38;border-radius:999px;transition:height .18s ease,background-color .18s ease}
-.cinema-range:focus-visible{outline:2px solid #a6c9ff;outline-offset:5px}
-.cinema-range::-webkit-slider-thumb{box-shadow:inset 0 1px 0 #fff,0 2px 8px #0007}
-.cinema-range::-moz-range-thumb{box-shadow:0 2px 8px #0007}
-@media(hover:hover){.cinema-range:hover{height:5px;background:#ffffff60}}
-video{background-color:#000}
-.studio-hud button{transition:transform .24s cubic-bezier(.2,.85,.25,1.2),background-color .18s,opacity .18s}
-
-.cinema-range::-webkit-slider-thumb{width:15px;height:15px}
-.cinema-range::-moz-range-thumb{width:15px;height:15px;border:0;border-radius:50%;background:#fff}
-@media(max-width:639px){.studio-panel,.studio-hud{border-radius:20px}input:not([type="range"]):not([type="checkbox"]):not([type="radio"]):not([type="file"]),textarea{font-size:16px}}
-@media(prefers-reduced-motion:reduce){button:not(:disabled):hover,button:not(:disabled):active,.tactile:active:not(:disabled){transform:none}}
-
-/* Chat, lobby and responsive finishing */
-.animate-msg-in.flex>div.rounded-2xl{border-radius:17px;line-height:1.42;box-shadow:inset 0 1px 0 #ffffff12}
-.animate-msg-in.items-end>div.rounded-2xl{background:linear-gradient(180deg,#fafafa,#e5e7ed);color:#16171c;border-bottom-right-radius:5px}
-.animate-msg-in.items-start>div.rounded-2xl{background:#292b32;border:1px solid #ffffff13;border-top-color:#ffffff22;border-bottom-left-radius:5px}
-.animate-msg-in>span{color:#a1a1aa}
-aside.studio-panel>div:first-child{background:linear-gradient(180deg,#ffffff06,transparent),#15171c;border-bottom-color:#ffffff15}
-aside .overflow-x-auto>div{background:#ffffff09;border-color:#ffffff15;border-top-color:#ffffff25}
-.space-y-1\.5>div.rounded-xl.border{border-radius:14px;background:#ffffff05;border-color:#ffffff12}
-.space-y-1\.5>div.rounded-xl.border:hover{background:#ffffff09}
-.speaking-halo{box-shadow:0 0 0 2px #34d399}
-.studio-panel>.grid.grid-cols-2{background:#0e1015;padding:5px;gap:4px}
-.studio-panel>.grid.grid-cols-2>button{min-width:0;min-height:40px;border-radius:12px}
-.studio-panel>.grid.grid-cols-2>button.shadow-sm{background:linear-gradient(#34363f,#262830);border-color:#ffffff20;border-top-color:#ffffff35}
-.animate-toast-in.studio-hud{border-radius:16px}
-header{background-color:#101116e8}
-#main-content{min-width:0}
-@media(max-width:639px){aside.studio-panel{min-width:0}.studio-panel>.grid.grid-cols-2>button{padding-inline:8px}.studio-hud.w-72,.studio-hud.w-80{max-width:calc(100% - 24px)}}
-@media(prefers-reduced-motion:reduce){.speaking-halo{animation:none}}
-@media(pointer:coarse){.cinema-range::-webkit-slider-thumb{width:18px;height:18px}.cinema-range::-moz-range-thumb{width:18px;height:18px}}
-
-/* Compact system typography with Cyrillic support */
-body,button,input,textarea,select,.font-display{font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI Variable","Segoe UI",Arial,sans-serif}
-body{letter-spacing:-.035em;font-weight:450}
-.font-display,h1,h2,h3{letter-spacing:-.055em;font-weight:650}
-button{letter-spacing:-.035em;font-weight:550}
-.studio-input,input:not([type="range"]),textarea,select{letter-spacing:-.03em}
-.text-xs,.text-sm{letter-spacing:-.025em}
-.font-mono,.tabular-nums{font-variant-numeric:tabular-nums;letter-spacing:0}
-</style>
-    <link rel="stylesheet" href="./assets/orbit.css?v=4">
+    <script type="module" crossorigin src="./assets/index-B9GCtDhr.js"></script>
+    <link rel="stylesheet" crossorigin href="./assets/index-o21MXnJT.css">
   </head>
-  <body class="bg-[#09090B] text-[#FAFAFA] antialiased selection:bg-white/20 selection:text-white">
-    <div id="root"></div>
+  <body class="bg-[#090b19] text-[#FAFAFA] antialiased selection:bg-white/20 selection:text-white">
+    <div id="root"></div>
   </body>
 </html>
