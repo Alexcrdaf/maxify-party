@@ -13,6 +13,7 @@ import {
   ScreenCaptureService,
   VoiceChatService,
 } from './services';
+import { openSession } from './services/roomEntry';
 import { extractRoomCode, generateRoomCode, isValidRoomCode } from './config';
 import { analyzeMediaUrl } from './utils/mediaDetector';
 import type { Participant, PlaybackState, ChatMessage } from './types';
@@ -40,6 +41,9 @@ function nextSysId(prefix = 'sys'): string {
 export function App() {
   const [inRoom, setInRoom] = useState(false);
   const [isJoining, setIsJoining] = useState(false);
+  const entry = useRef<AbortController | null>(null);
+  const [entryMessage, setEntryMessage] = useState('');
+  const [entryError, setEntryError] = useState('');
   const [roomCode, setRoomCode] = useState(getInitialRoomCode);
   const [isHost, setIsHost] = useState(false);
   const [myId, setMyId] = useState('');
@@ -130,7 +134,7 @@ export function App() {
       const list: Array<{ code: string; isHost: boolean; lastJoined: number }> = stored
         ? JSON.parse(stored)
         : [];
-      const filtered = list.filter((item) => item.code !== code);
+      const filtered = (Array.isArray(list) ? list : []).filter(item => item && typeof item.code === 'string' && item.code !== code);
       filtered.unshift({ code, isHost: isHostRole, lastJoined: Date.now() });
       localStorage.setItem('maxify_saved_rooms', JSON.stringify(filtered.slice(0, 8)));
     } catch {}
@@ -162,7 +166,16 @@ export function App() {
     }
   };
 
+  useEffect(() => () => {
+    entry.current?.abort();
+    roomManagerRef.current?.destroy();
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+  }, []);
+
   const handleLeaveRoom = useCallback(() => {
+    entry.current?.abort();
+    setRoomCode('');
+    setEntryError('');
     roomManagerRef.current?.destroy();
     roomManagerRef.current = null;
     screenService.stopCapture();
@@ -301,86 +314,64 @@ export function App() {
     },
   });
 
-  const handleCreateRoom = async (name: string, customCode?: string) => {
-    const code =
-      customCode && isValidRoomCode(customCode) ? customCode.toUpperCase() : generateRoomCode();
-    setRoomCode(code);
-    setIsHost(true);
+  async function enter(code: string, name: string, host: boolean) {
+    if (entry.current || !isValidRoomCode(code)) return;
+    const controller = new AbortController();
+    entry.current = controller;
     setIsJoining(true);
-    saveRoomToStorage(code, true);
-
-    const initialProfile: Participant = {
-      id: `syncwave-room-${code}`,
-      name,
-      avatarSeed: name,
-      role: 'host',
-      isAudioMuted: true,
-      isSpeaking: false,
-      connectedAt: Date.now(),
+    setEntryError('');
+    setEntryMessage(host ? 'Связываемся с сервером…' : 'Ищем ведущего…');
+    const profile: Participant = {
+      id: host ? `syncwave-room-${code}` : '', name, avatarSeed: name,
+      role: host ? 'host' : 'viewer', isAudioMuted: true, isSpeaking: false, connectedAt: Date.now(),
     };
-
-    const manager = new RoomManager(
-      initialProfile,
-      buildRoomCallbacks(() => roomManagerRef.current, true)
-    );
-    roomManagerRef.current = manager;
-
     try {
-      const assignedId = await manager.initHost(code);
-      setMyId(assignedId);
-      setParticipants([{ ...initialProfile, id: assignedId }]);
-      setInRoom(true);
-      const nextUrl = new URL(window.location.href);
-      nextUrl.searchParams.set('room', code);
-      window.history.replaceState({}, document.title, nextUrl.toString());
-    } catch (err: any) {
-      showToast(`Не удалось открыть зал: ${err.message || err}`, 'error');
-    } finally {
-      setIsJoining(false);
-    }
-  };
-
-  const handleJoinRoom = async (code: string, name: string) => {
-    const cleanCode = extractRoomCode(code);
-    setRoomCode(cleanCode);
-    setIsHost(false);
-    setIsJoining(true);
-    saveRoomToStorage(cleanCode, false);
-
-    const initialProfile: Participant = {
-      id: '',
-      name,
-      avatarSeed: name,
-      role: 'viewer',
-      isAudioMuted: true,
-      isSpeaking: false,
-      connectedAt: Date.now(),
-    };
-
-    const manager = new RoomManager(
-      initialProfile,
-      buildRoomCallbacks(() => roomManagerRef.current, false)
-    );
-    roomManagerRef.current = manager;
-
-    try {
-      const assignedId = await manager.joinRoom(cleanCode);
-      setMyId(assignedId);
-      const selfWithId = { ...initialProfile, id: assignedId };
-      setParticipants((prev) => {
-        if (prev.some((x) => x.id === assignedId)) return prev;
-        return [...prev, selfWithId];
+      const id = await openSession({
+        signal: controller.signal, timeout: host ? 9000 : 14000,
+        onRetry: () => setEntryMessage('Повторная попытка подключения…'),
+        startAttempt(retry) {
+          let detail = '';
+          const cb = buildRoomCallbacks(() => roomManagerRef.current, host);
+          const manager = new RoomManager(profile, {
+            ...cb, onError(message) {
+              if (roomManagerRef.current !== manager) return;
+              if (entry.current === controller) detail = message;
+              else cb.onError(message);
+            },
+          }, retry);
+          roomManagerRef.current = manager;
+          return {
+            start: () => host ? manager.initHost(code) : manager.joinRoom(code),
+            reason: () => detail,
+            close() {
+              if (roomManagerRef.current === manager) roomManagerRef.current = null;
+              manager.destroy();
+            },
+          };
+        },
       });
+      controller.signal.throwIfAborted();
+      setRoomCode(code);
+      setIsHost(host);
+      setMyId(id);
+      setParticipants(prev => host ? [{ ...profile, id }] : [...prev.filter(p => p.id !== id), { ...profile, id }]);
+      saveRoomToStorage(code, host);
+      const url = new URL(window.location.href);
+      url.searchParams.set('room', code);
+      url.hash = '';
+      window.history.replaceState({}, document.title, url);
       setInRoom(true);
-      const nextUrl = new URL(window.location.href);
-      nextUrl.searchParams.set('room', cleanCode);
-      window.history.replaceState({}, document.title, nextUrl.toString());
-    } catch (err) {
-      console.error(err);
+    } catch (error) {
+      if (!controller.signal.aborted)
+        setEntryError(error instanceof Error ? error.message : 'Не удалось открыть зал. Попробуйте ещё раз.');
     } finally {
-      setIsJoining(false);
+      if (entry.current === controller) {
+        entry.current = null;
+        setIsJoining(false);
+        setEntryMessage('');
+      }
     }
-  };
+  }
 
   const handleUpdatePlaybackState = (partial: Partial<PlaybackState>) => {
     const nextState: PlaybackState = {
@@ -490,7 +481,7 @@ export function App() {
                 toastMessage.tone === 'error' ? 'bg-rose-500' : 'bg-emerald-400'
               }`}
             />
-            <span className="truncate">{toastMessage.text}</span>
+            <span role="status" className="break-words">{toastMessage.text}</span>
           </div>
         </div>
       )}
@@ -512,8 +503,10 @@ export function App() {
         <main id="main-content" className="flex-1 flex flex-col">
           <LandingPage
             initialRoomCode={roomCode}
-            onCreateRoom={handleCreateRoom}
-            onJoinRoom={handleJoinRoom}
+            onCreateRoom={name => enter(generateRoomCode(), name, true)}
+            onJoinRoom={(code, name) => enter(extractRoomCode(code), name, false)}
+            entryMessage={entryMessage} entryError={entryError}
+            onCancel={() => entry.current?.abort()} onClearError={() => setEntryError('')}
             isConnecting={isJoining}
           />
         </main>
@@ -523,7 +516,7 @@ export function App() {
           className={
             isCinemaMode
               ? 'fixed inset-0 z-50 bg-black flex items-center justify-center p-0 m-0'
-              : 'flex-1 p-2.5 sm:p-4 max-w-[1720px] w-full mx-auto flex flex-col gap-3'
+              : 'cinema-room flex-1 p-2.5 sm:p-4 max-w-[1720px] w-full mx-auto flex flex-col gap-3'
           }
         >
           <div

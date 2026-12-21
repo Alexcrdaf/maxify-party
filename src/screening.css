@@ -1,0 +1,52 @@
+:root{--cinema-ink:#10110f;--cinema-paper:#f6f3e9;--cinema-soft:#aeafa3;--cinema-gold:#ecbd72}
+html,body,button,input,textarea,select,.font-display{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI Variable","Segoe UI",sans-serif}
+body{letter-spacing:-.018em}
+#root{isolation:isolate}
+:where(button,a,input):focus-visible{outline:2px solid #ffe0a6;outline-offset:4px}
+header{background:#10110ff5;border-color:#ffffff14}
+header .text-zinc-500{color:#afb3aa}
+.screening-lobby{width:100%;flex:1;display:flex;flex-direction:column;justify-content:center;color:var(--cinema-paper);background:radial-gradient(ellipse at 45% 95%,#24231ac4,transparent 65%),var(--cinema-ink);padding:clamp(32px,5.5vh,80px) max(5vw,20px) 18px}
+.screening-grid,.lobby-footer{width:min(100%,1120px);margin-inline:auto}
+.screening-grid{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(300px,.83fr);gap:clamp(36px,7vw,100px);align-items:center;margin-block:auto}
+.marquee-caption,.ticket-head,.film-still figcaption{font-size:10px;font-weight:650;line-height:1.3;letter-spacing:.16em}
+.marquee-caption,.ticket-head{display:flex;align-items:center;gap:10px;color:#d9b67d}
+.accent-line{width:28px;height:2px;background:var(--cinema-gold)}
+.marquee h1{font-weight:650;font-size:clamp(70px,7.2vw,110px);line-height:.87;letter-spacing:-.07em;margin:20px 0 15px}
+.marquee h1 span{color:var(--cinema-gold)}
+.marquee>p,.ticket-intro,.ticket-hint,.lobby-footer{color:#b8b9ae}
+.marquee>p{max-width:400px;font-size:clamp(16px,1.28vw,19px);line-height:1.42}
+.film-still{position:relative;margin-top:22px;border-radius:3px;aspect-ratio:2.85;overflow:hidden;background:#30261d;isolation:isolate}
+.film-still img{width:100%;height:100%;object-fit:cover;object-position:50% 62%}
+.film-still figcaption{position:absolute;inset:auto 0 0;display:flex;align-items:center;justify-content:space-between;gap:10px;padding:22px 13px 10px;background:linear-gradient(transparent,#070807b8);font-size:8px;color:#f1e8cf}
+.film-still figcaption span:first-child{display:inline-flex;align-items:center;gap:5px}
+.film-still i{width:5px;height:5px;border-radius:50%;background:var(--cinema-gold)}
+.ticket{background:linear-gradient(150deg,#2c2c26 0,#21221e 48%,#1d1e1b);padding:clamp(22px,2.6vw,37px);border:1px solid #41423b;border-top-color:#5b5a4f;border-radius:24px;box-shadow:inset 0 1px #ffffff05,inset 0 -1px #10110f,0 18px 40px #0003;min-width:0}
+.ticket-film{display:inline-grid;place-items:center;width:26px;height:26px;border:1px solid #b1966c66;border-radius:7px}
+.ticket h2{font-weight:650;font-size:clamp(31px,3vw,43px);letter-spacing:-.06em;line-height:1.15;margin:14px 0 5px}
+.ticket-intro,.ticket-hint{font-size:14px;line-height:1.45}
+.ticket-switch{display:grid;grid-template-columns:1fr 1fr;gap:4px;margin:22px 0 20px;padding:4px;background:#141511;border:1px solid #3a3b35;border-radius:13px}
+.ticket button{font:inherit;font-size:14px;font-weight:580;cursor:pointer;letter-spacing:-.015em;transition:transform .18s,background-color .17s,color .17s,box-shadow .17s}
+.ticket-switch button{min-height:40px;border-radius:9px;color:#b5b7ac}
+.ticket-switch button[aria-pressed=true]{background:#3b3c34;color:#fffbed;box-shadow:inset 0 1px #ffffff22,0 1px 5px #0003}
+.ticket form>label,.code-field label{display:flex;gap:10px;align-items:baseline;margin-bottom:7px;font-size:14px;font-weight:600}
+.ticket label small{font-size:11px;font-weight:450;letter-spacing:0;color:#b3b4a7}
+.field-wrap{position:relative}.ticket input{display:block;width:100%;min-height:46px;background:#151612;color:#fffdf4;border:1px solid #4a4b40;border-radius:10px;padding:9px 12px;font-size:16px}
+.field-wrap input{padding-right:48px}
+.ticket input::placeholder{color:#96998e}.ticket input:focus{border-color:var(--cinema-gold)}
+.ticket .dice{position:absolute;right:4px;top:3px;display:grid;place-items:center;width:40px;height:40px;color:#c3bdab;border-radius:8px}
+.code-field{margin-top:15px}.code-field input{letter-spacing:.07em}
+.ticket-hint,.ticket-error{margin-top:15px}
+.ticket-error{color:#ffbfab;background:#5e342b44;border-left:2px solid #efa17e;padding:9px 11px;font-size:13px;line-height:1.45}
+.ticket .ticket-submit{display:flex;width:100%;min-height:48px;justify-content:center;align-items:center;gap:12px;color:#282015;background:#f0c785;box-shadow:inset 0 1px #fff4d677,inset 0 -1px #9d7943;border-radius:12px;margin-top:19px;font-size:15px;font-weight:650}
+.ticket button:enabled:active{transform:scale(.985)}.ticket button:disabled{opacity:.64;cursor:wait}
+.ticket .ticket-cancel{display:block;margin:6px auto -8px;padding:8px 10px;text-decoration:underline;text-underline-offset:4px;color:#f0c785}
+@media(hover:hover){.ticket-submit:enabled:hover{background:#ffdb9e;transform:translateY(-1px)}.dice:enabled:hover,.ticket-switch button[aria-pressed=false]:enabled:hover{background:#303128}}
+.recent{margin-top:20px;padding-top:13px;border-top:1px dashed #555548}
+.recent h3{color:#c3c4b8;font-weight:500;font-size:12px}
+.recent ul{list-style:none;display:flex;flex-wrap:wrap;gap:5px;margin:6px 0 0;padding:0}
+.recent li{display:flex;align-items:center;border:1px solid #56564b;border-radius:7px}
+.recent li button{display:flex;align-items:center;gap:2px;min-height:30px;padding:2px 6px;font-size:11px;letter-spacing:.025em}
+.lobby-footer{display:flex;align-items:center;justify-content:space-between;gap:12px;border-top:1px solid #35362e;margin-top:clamp(26px,6vh,70px);padding-top:13px;line-height:1.5;font-size:11px;letter-spacing:.015em}.lobby-footer span span{color:#e8b875;margin-right:3px}
+@media(max-width:740px){.screening-lobby{padding:22px max(5vw,16px) 16px}.screening-grid{grid-template-columns:minmax(0,1fr);gap:16px;max-width:500px}.marquee h1{font-size:clamp(45px,10vw,64px);line-height:1;margin:12px 0 5px}.marquee h1 br{display:none}.marquee h1 br::after{content:" "}.marquee h1 span:first-child{margin-right:.14em}.marquee>p{font-size:15px;max-width:380px}.film-still{aspect-ratio:4.3;margin-top:12px}.ticket{border-radius:18px;padding:20px}.ticket h2{font-size:32px;margin:9px 0 3px}.ticket-switch{margin:15px 0}.lobby-footer{max-width:500px;align-items:flex-start}.lobby-footer>span:last-child{text-align:right;max-width:190px}}
+@media(min-width:741px) and (prefers-reduced-motion:no-preference){.marquee,.ticket{animation:arrive .38s both ease-out}.ticket{animation-delay:.055s}@keyframes arrive{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{scroll-behavior:auto!important;transition-duration:0s!important;animation-duration:.001ms!important;animation-iteration-count:1!important}.ticket button:enabled:is(:hover,:active){transform:none}}

@@ -46,7 +46,9 @@ export class RoomManager {
   private participantsMap: Map<string, Participant> = new Map();
   private lastPlaybackState: PlaybackState | null = null;
 
-  constructor(myProfile: Participant, callbacks: RoomCallbacks) {
+  private freshIce: boolean;
+  constructor(myProfile: Participant, callbacks: RoomCallbacks, freshIce = false) {
+    this.freshIce = freshIce;
     this.myProfile = myProfile;
     this.callbacks = callbacks;
   }
@@ -55,7 +57,7 @@ export class RoomManager {
     const peerOptions: Record<string, unknown> = {
       config: {
         iceServers: APP_CONFIG.iceServers,
-        iceCandidatePoolSize: APP_CONFIG.iceCandidatePoolSize,
+        iceCandidatePoolSize: this.freshIce ? 0 : APP_CONFIG.iceCandidatePoolSize,
         sdpSemantics: 'unified-plan',
       },
     };
@@ -208,7 +210,8 @@ export class RoomManager {
         this.myProfile = { ...this.myProfile, id };
         this.participantsMap.set(id, this.myProfile);
 
-        const conn = this.peer!.connect(hostPeerId, {
+        if (!this.peer || this.peer.destroyed) return;
+        const conn = this.peer.connect(hostPeerId, {
           reliable: true,
           metadata: { profile: this.myProfile },
         });
@@ -240,10 +243,12 @@ export class RoomManager {
         conn.on('close', () => {
           this.callbacks.onConnectionStatusChange('disconnected');
           this.callbacks.onError('Соединение с ведущим комнаты завершено.');
+          if (!resolved) reject(new Error('Ведущий отключился до начала сеанса.'));
         });
 
         conn.on('error', (err) => {
           this.callbacks.onError(`Ошибка соединения с залом: ${err}`);
+          if (!resolved) reject(err);
         });
       });
 
@@ -989,7 +994,7 @@ export class RoomManager {
     this.clearStreamRecoveryTimers();
     this.stopScreenStream();
     this.stopVoiceStream();
-    this.connections.forEach((conn) => conn.close());
+    this.connections.forEach((conn) => { conn.removeAllListeners(); conn.close(); });
     this.connections.clear();
     this.mediaCalls.forEach((call) => call.close());
     this.mediaCalls.clear();
@@ -999,6 +1004,7 @@ export class RoomManager {
     this.activeStreamerId = null;
     this.hasRemoteScreenStream = false;
     if (this.peer) {
+      this.peer.removeAllListeners();
       this.peer.destroy();
       this.peer = null;
     }

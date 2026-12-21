@@ -415,16 +415,16 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
 
       {/* Empty Standby Screen */}
       {!hasSource && (
-        <div className="absolute inset-0 flex flex-col items-center justify-center p-6 text-center bg-[#0B0B0E] z-20">
+        <div className="cinema-empty absolute inset-0 flex flex-col items-center justify-center p-6 text-center bg-[#0B0B0E] z-20">
           <div className="inline-flex items-center gap-2 px-2.5 py-1 rounded-md bg-white/[0.04] border border-white/[0.07] text-[11px] font-mono uppercase tracking-widest text-zinc-400 mb-3">
             <span className="w-1.5 h-1.5 rounded-full bg-zinc-500" />
-            <span>Экран зала</span>
+            <span>Кинозал</span>
           </div>
           <h3 className="text-lg sm:text-xl font-semibold text-[#FAFAFA] font-display mb-1.5">
             Готов к началу показа
           </h3>
           <p className="text-xs sm:text-[13px] text-zinc-400 max-w-md mb-6 leading-relaxed">
-            Включите «Экран в эфир» на нижней панели, чтобы транслировать любой фильм или вкладку со звуком сразу для всех зрителей в зале.
+            Запустите видео по ссылке или поделитесь экраном. Все в зале увидят показ одновременно.
           </p>
           {isHost && (
             <button
@@ -440,7 +440,7 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
               }
               className="tactile py-2.5 px-4 rounded-xl bg-white/[0.09] hover:bg-white/[0.15] border border-white/[0.1] text-[#FAFAFA] font-medium text-xs cursor-pointer"
             >
-              Проверить синхронный плеер (тестовое HD-видео)
+              Включить тестовое видео
             </button>
           )}
         </div>
